@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { base44 } from '@/api/base44Client';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Menu } from 'lucide-react';
 import { maxxieApi } from '@/api/maxxieAgent';
@@ -13,7 +12,7 @@ import { useSearchParams } from 'react-router-dom';
 // we'll just map AgentMessage to ChatMessage for simple rendering.
 
 export default function Chat() {
-  const { messages, isProcessing, isConnected, session, sendMessage, newSession, loadSession, switchModel } = useMaxxieAgent();
+  const { messages, isProcessing, isConnected, session, speedMode, sendMessage, newSession, loadSession, closeSession, switchModel } = useMaxxieAgent();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -31,6 +30,7 @@ export default function Chat() {
   const { data: agentSessions = [] } = useQuery({
     queryKey: ['agent-sessions'],
     queryFn: () => maxxieApi.listSessions(),
+    refetchInterval: 5_000,
   });
 
   const agentConversations: Conversation[] = agentSessions.map(s => ({
@@ -55,17 +55,16 @@ export default function Chat() {
       await Promise.all(ids.map(id => maxxieApi.deleteSession(id)));
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
       if (session?.session_id && ids.includes(session.session_id)) {
-        sessionStorage.removeItem('maxxie_session_id');
-        newSession();
+        closeSession();
       }
     } catch (e) {
       console.error(e);
     }
   };
 
-  const handleSend = async (text: string, fileUrls: string[]) => {
+  const handleSend = async (text: string, fileUrls: string[], selectedSpeedMode: string) => {
     if ((!text.trim() && !fileUrls?.length) || isProcessing) return;
-    sendMessage(text, fileUrls);
+    sendMessage(text, fileUrls, selectedSpeedMode);
   };
 
   const handleRegenerate = async (assistantIndex: number) => {
@@ -118,6 +117,7 @@ export default function Chat() {
           onSend={handleSend}
           onRegenerate={handleRegenerate}
           isLoading={isProcessing}
+          speedMode={speedMode}
           models={models}
           activeModel={session?.model}
           onModelSelect={switchModel}

@@ -1,6 +1,6 @@
 import React from 'react';
 import { useLocation } from 'react-router-dom';
-import { base44 } from '@/api/base44Client';
+import { maxxieClient } from '@/api/maxxie_client';
 import { useQuery } from '@tanstack/react-query';
 
 interface AuthData {
@@ -16,7 +16,7 @@ export default function PageNotFound(): React.JSX.Element {
     queryKey: ['user'],
     queryFn: async (): Promise<AuthData> => {
       try {
-        const user = await base44.auth.me();
+        const user = await maxxieClient.auth.me();
         return { user: user as AuthData['user'], isAuthenticated: true };
       } catch (error) {
         return { user: null, isAuthenticated: false };

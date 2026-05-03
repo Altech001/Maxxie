@@ -9,9 +9,18 @@ from pathlib import Path
 
 from server.database import engine, Base
 from server.routers import sessions, sandbox, files, models_router, images, chat, search, tokenizer
+from sqlalchemy import inspect, text
 
 # Create tables
 Base.metadata.create_all(bind=engine)
+
+# Lightweight schema sync for existing SQLite DBs.
+# Adds sessions.title if missing so AI chat names can be persisted.
+with engine.begin() as conn:
+    inspector = inspect(conn)
+    session_cols = {col["name"] for col in inspector.get_columns("sessions")}
+    if "title" not in session_cols:
+        conn.execute(text("ALTER TABLE sessions ADD COLUMN title VARCHAR"))
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -21,7 +30,6 @@ app = FastAPI(title="Maxxie API v1", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 api_router = APIRouter(prefix="/api/v1")
-ws_router = APIRouter(prefix="/ws/v1")
 
 @app.get("/blob/maxxie/{filename}")
 async def get_stored_blob(filename: str):
@@ -60,22 +68,8 @@ api_router.include_router(sandbox.router)
 api_router.include_router(files.router)
 api_router.include_router(models_router.router)
 api_router.include_router(images.router)
+api_router.include_router(chat.router)
 api_router.include_router(search.router)
 api_router.include_router(tokenizer.router)
 
-ws_router.include_router(chat.router)
-
 app.include_router(api_router)
-app.include_router(ws_router)
-
-# Legacy WebSocket path — the MAXXIE SDK tries to connect to /ws/chat.
-# Accept + close gracefully so it doesn't flood logs with 403s.
-from fastapi import WebSocket as _WS, WebSocketDisconnect as _WSD
-
-@app.websocket("/ws/chat")
-async def _legacy_ws_chat(ws: _WS):
-    await ws.accept()
-    try:
-        await ws.close(code=1000, reason="Use /ws/v1/chat instead")
-    except _WSD:
-        pass

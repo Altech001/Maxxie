@@ -1,6 +1,6 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { WsEvent } from '@/api/maxxieAgent';
+import { maxxieApi } from '@/api/maxxieAgent';
 
 export interface AgentMessage {
   id: string;
@@ -27,192 +27,303 @@ interface TokenStats {
   calls: number;
 }
 
+const API = '/api/v1';
+
 export function useMaxxieAgent() {
   const [messages, setMessages] = useState<AgentMessage[]>([]);
-  const [isConnected, setIsConnected] = useState(false);
+  const [isConnected, setIsConnected] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [tokens, setTokens] = useState<TokenStats>({ input: 0, output: 0, total: 0, calls: 0 });
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [speedMode, setSpeedMode] = useState<'fast' | 'reasoning'>('fast');
   const queryClient = useQueryClient();
 
-  const connect = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) return;
-
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    // Resume existing session if one is saved
-    const savedSid = sessionStorage.getItem('maxxie_session_id');
-    const wsUrl = `${proto}://${window.location.host}/ws/v1/chat${savedSid ? `?session_id=${savedSid}` : ''}`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-
-    ws.onopen = () => setIsConnected(true);
-
-    ws.onclose = () => {
-      setIsConnected(false);
-      reconnectRef.current = setTimeout(connect, 3000);
-    };
-
-    ws.onerror = () => setIsConnected(false);
-
-    ws.onmessage = (e) => {
-      const data: WsEvent = JSON.parse(e.data);
-      const ts = new Date().toISOString();
-
-      switch (data.type) {
-        case 'session':
-          setSession(data as unknown as SessionInfo);
-          // Persist session ID so reconnects resume the same session
-          if ((data as any).session_id) {
-            sessionStorage.setItem('maxxie_session_id', (data as any).session_id);
+  const handleEvent = useCallback((data: Record<string, any>) => {
+    const ts = new Date().toISOString();
+    switch (data.type) {
+      case 'session':
+        setSession(data as SessionInfo);
+        if (data.session_id) sessionStorage.setItem('maxxie_session_id', data.session_id as string);
+        queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+        break;
+      case 'thinking':
+        if (speedMode === 'fast') {
+          break;
+        }
+        setIsProcessing(true);
+        setMessages(prev => {
+          const filtered = prev.filter(m => m.type !== 'thinking');
+          return [...filtered, { id: 'thinking', type: 'thinking', content: String(data.content || 'Processing...'), timestamp: ts }];
+        });
+        break;
+      case 'text_delta':
+        setIsProcessing(false);
+        setMessages(prev => {
+          const filtered = prev.filter(m => m.type !== 'thinking');
+          const last = filtered[filtered.length - 1];
+          if (last && last.type === 'assistant' && last.isStreaming) {
+            const updated = [...filtered];
+            updated[updated.length - 1] = { ...last, content: last.content + String(data.content || '') };
+            return updated;
           }
-          // Refresh sidebar session list
-          queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+          return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: String(data.content || ''), timestamp: ts, isStreaming: true }];
+        });
+        break;
+      case 'text':
+        setMessages(prev => {
+          const filtered = prev.filter(m => m.type !== 'thinking');
+          const last = filtered[filtered.length - 1];
+          if (last && last.type === 'assistant' && last.isStreaming) {
+            const updated = [...filtered];
+            updated[updated.length - 1] = { ...last, content: String(data.content || ''), isStreaming: false };
+            return updated;
+          }
+          return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: String(data.content || ''), timestamp: ts }];
+        });
+        break;
+      case 'tool_call':
+        if (speedMode === 'fast') {
           break;
+        }
+        setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
+          id: crypto.randomUUID(),
+          type: 'tool_call',
+          content: `Using ${String(data.name || 'tool')}...`,
+          toolName: String(data.name || ''),
+          toolArgs: (data.args || {}) as Record<string, unknown>,
+          timestamp: ts,
+        }]);
+        break;
+      case 'tool_result':
+        if (speedMode === 'fast') {
+          break;
+        }
+        setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
+          id: crypto.randomUUID(),
+          type: 'tool_result',
+          content: String(data.result || ''),
+          toolName: String(data.name || ''),
+          timestamp: ts,
+        }]);
+        break;
+      case 'info':
+        setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
+          id: crypto.randomUUID(),
+          type: 'info',
+          content: String(data.content || ''),
+          timestamp: ts,
+        }]);
+        break;
+      case 'tokens':
+        setTokens({
+          input: Number(data.input || 0),
+          output: Number(data.output || 0),
+          total: Number(data.total || 0),
+          calls: Number(data.calls || 0),
+        });
+        break;
+      case 'done':
+        setIsProcessing(false);
+        setMessages(prev => prev.filter(m => m.type !== 'thinking').map(m => m.isStreaming ? { ...m, isStreaming: false } : m));
+        queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+        break;
+      case 'error':
+        setIsProcessing(false);
+        setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
+          id: crypto.randomUUID(),
+          type: 'info',
+          content: `Error: ${String(data.content || 'Unknown error')}`,
+          timestamp: ts,
+        }]);
+        break;
+      default:
+        break;
+    }
+  }, [queryClient, speedMode]);
 
-        case 'history':
-          const historyMsgs = (data.messages as any[]).map(m => ({
-            id: crypto.randomUUID(),
-            type: m.role,
-            content: m.content,
-            timestamp: ts,
-          }));
-          setMessages(historyMsgs);
-          break;
+  const getToolPrefs = () => {
+    try {
+      const raw = localStorage.getItem('maxxie_tool_settings');
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
 
-        case 'thinking':
-          setIsProcessing(true);
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            return [...filtered, { id: 'thinking', type: 'thinking', content: data.content as string, timestamp: ts }];
-          });
-          break;
-
-        case 'text_delta':
-          setIsProcessing(false);
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            const last = filtered[filtered.length - 1];
-            if (last && last.type === 'assistant' && last.isStreaming) {
-              const updated = [...filtered];
-              updated[updated.length - 1] = { ...last, content: last.content + data.content };
-              return updated;
-            } else {
-              return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: data.content as string, timestamp: ts, isStreaming: true }];
-            }
-          });
-          break;
-
-        case 'text':
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            const last = filtered[filtered.length - 1];
-            if (last && last.type === 'assistant' && last.isStreaming) {
-              const updated = [...filtered];
-              updated[updated.length - 1] = { ...last, content: data.content as string, isStreaming: false };
-              return updated;
-            } else {
-              return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: data.content as string, timestamp: ts }];
-            }
-          });
-          break;
-
-        case 'tool_call':
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            return [...filtered, {
-              id: crypto.randomUUID(), type: 'tool_call',
-              content: `Using ${data.name}...`,
-              toolName: data.name as string,
-              toolArgs: data.args as Record<string, unknown>,
-              timestamp: ts,
-            }];
-          });
-          break;
-
-        case 'tool_result':
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            return [...filtered, {
-              id: crypto.randomUUID(), type: 'tool_result',
-              content: data.result as string,
-              toolName: data.name as string,
-              timestamp: ts,
-            }];
-          });
-          break;
-
-        case 'info':
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            return [...filtered, { id: crypto.randomUUID(), type: 'info', content: data.content as string, timestamp: ts }];
-          });
-          break;
-
-        case 'tokens':
-          setTokens({ input: data.input as number, output: data.output as number, total: data.total as number, calls: data.calls as number });
-          break;
-
-        case 'done':
-          setIsProcessing(false);
-          setMessages(prev => prev.filter(m => m.type !== 'thinking'));
-          break;
-
-        case 'error':
-          setIsProcessing(false);
-          setMessages(prev => {
-            const filtered = prev.filter(m => m.type !== 'thinking');
-            return [...filtered, { id: crypto.randomUUID(), type: 'info', content: `❌ ${data.content}`, timestamp: ts }];
-          });
-          break;
-      }
+  const ensureSession = useCallback(async (): Promise<SessionInfo | null> => {
+    if (session) return session;
+    const created = await maxxieApi.createSession();
+    const sess: SessionInfo = {
+      session_id: created.session_id,
+      model: created.model,
+      workspace: created.workspace,
+      sandbox_dir: created.sandbox_dir,
     };
-  }, []);
+    setSession(sess);
+    sessionStorage.setItem('maxxie_session_id', sess.session_id);
+    queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+    return sess;
+  }, [queryClient, session]);
+
+  const loadSession = useCallback(async (sessionId: string) => {
+    if (!sessionId) return;
+    setMessages([]);
+    const info = await maxxieApi.getSession(sessionId);
+    setSession({
+      session_id: info.session_id,
+      model: info.model,
+      workspace: info.workspace,
+      sandbox_dir: info.sandbox_dir,
+    });
+    const history = await maxxieApi.getHistory(sessionId);
+    const ts = new Date().toISOString();
+    const historyMsgs = history.history.map(m => ({
+      id: crypto.randomUUID(),
+      type: m.role as AgentMessage['type'],
+      content: m.content,
+      file_urls: m.file_urls,
+      timestamp: ts,
+    }));
+    setMessages(historyMsgs);
+    sessionStorage.setItem('maxxie_session_id', sessionId);
+    queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+  }, [queryClient]);
 
   useEffect(() => {
-    connect();
-    return () => {
-      if (reconnectRef.current) clearTimeout(reconnectRef.current);
-      wsRef.current?.close();
-    };
-  }, [connect]);
+    const savedSid = sessionStorage.getItem('maxxie_session_id');
+    if (!savedSid) return;
+    loadSession(savedSid).catch(() => {
+      sessionStorage.removeItem('maxxie_session_id');
+      setSession(null);
+      setMessages([]);
+    });
+  }, [loadSession]);
 
-  const sendMessage = useCallback((content: string, fileUrls?: string[]) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
+  const sendMessage = useCallback(async (content: string, fileUrls?: string[], requestedSpeedMode: string = 'fast') => {
+    const trimmed = content.trim();
+    if (!trimmed && !(fileUrls && fileUrls.length)) return;
+    if (isProcessing) return;
+    const nextMode = requestedSpeedMode === 'reasoning' ? 'reasoning' : 'fast';
+    setSpeedMode(nextMode);
+
     const ts = new Date().toISOString();
-    setMessages(prev => [...prev, { id: crypto.randomUUID(), type: 'user', content, file_urls: fileUrls, timestamp: ts }]);
-    wsRef.current.send(JSON.stringify({ type: 'message', content, file_urls: fileUrls, session_id: session?.session_id }));
-  }, [session]);
+    setMessages(prev => [...prev, { id: crypto.randomUUID(), type: 'user', content: trimmed, file_urls: fileUrls, timestamp: ts }]);
+    setIsProcessing(true);
 
-  const sendCommand = useCallback((command: string, extra?: Record<string, unknown>) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: 'command', command, ...extra }));
-  }, []);
+    try {
+      const current = await ensureSession();
+      if (!current) throw new Error('No active session');
 
-  const clearChat = useCallback(() => {
+      const res = await fetch(`${API}/chat/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: trimmed,
+          file_urls: fileUrls || [],
+          session_id: current.session_id,
+          speed_mode: nextMode,
+          tool_prefs: getToolPrefs(),
+        }),
+      });
+      if (!res.ok || !res.body) throw new Error(`Stream failed: ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine) continue;
+          try {
+            const evt = JSON.parse(trimmedLine) as Record<string, any>;
+            handleEvent(evt);
+          } catch {
+            // Ignore malformed chunks
+          }
+        }
+      }
+
+      if (buffer.trim()) {
+        try {
+          handleEvent(JSON.parse(buffer.trim()) as Record<string, any>);
+        } catch {
+          // Ignore malformed tail chunk
+        }
+      }
+    } catch (e) {
+      setIsProcessing(false);
+      setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
+        id: crypto.randomUUID(),
+        type: 'info',
+        content: `Error: ${(e as Error).message}`,
+        timestamp: new Date().toISOString(),
+      }]);
+    }
+  }, [ensureSession, handleEvent, isProcessing]);
+
+  const clearChat = useCallback(async () => {
     setMessages([]);
-    sendCommand('clear');
-  }, [sendCommand]);
+    if (session?.session_id) {
+      await maxxieApi.resetSession(session.session_id);
+      queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+    }
+  }, [queryClient, session]);
 
-  const switchModel = useCallback((modelId: string) => {
-    sendCommand('switch_model', { model_id: modelId });
-  }, [sendCommand]);
+  const switchModel = useCallback(async (modelId: string) => {
+    const current = await ensureSession();
+    if (!current) return;
+    await maxxieApi.switchModel(current.session_id, modelId);
+    setSession(prev => prev ? { ...prev, model: modelId } : prev);
+  }, [ensureSession]);
 
-  const newSession = useCallback(() => {
+  const newSession = useCallback(async () => {
+    setMessages([]);
+    const created = await maxxieApi.createSession();
+    const sess: SessionInfo = {
+      session_id: created.session_id,
+      model: created.model,
+      workspace: created.workspace,
+      sandbox_dir: created.sandbox_dir,
+    };
+    setSession(sess);
+    sessionStorage.setItem('maxxie_session_id', sess.session_id);
+    queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+  }, [queryClient]);
+
+  const closeSession = useCallback(() => {
+    setSession(null);
     setMessages([]);
     sessionStorage.removeItem('maxxie_session_id');
-    sendCommand('new_session');
-  }, [sendCommand]);
+    queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+  }, [queryClient]);
 
-  const loadSession = useCallback((sessionId: string) => {
-    setMessages([]);
-    sessionStorage.setItem('maxxie_session_id', sessionId);
-    sendCommand('load_session', { session_id: sessionId });
-  }, [sendCommand]);
+  const sendCommand = useCallback(async (command: string, extra?: Record<string, unknown>) => {
+    if (command === 'clear') {
+      await clearChat();
+      return;
+    }
+    if (command === 'new_session') {
+      await newSession();
+      return;
+    }
+    if (command === 'load_session' && typeof extra?.session_id === 'string') {
+      await loadSession(extra.session_id);
+      return;
+    }
+    if (command === 'switch_model' && typeof extra?.model_id === 'string') {
+      await switchModel(extra.model_id);
+    }
+  }, [clearChat, loadSession, newSession, switchModel]);
 
   return {
-    messages, isConnected, isProcessing, session, tokens,
-    sendMessage, sendCommand, clearChat, switchModel, newSession, loadSession,
+    messages, isConnected, isProcessing, session, tokens, speedMode,
+    sendMessage, sendCommand, clearChat, switchModel, newSession, loadSession, closeSession,
   };
 }

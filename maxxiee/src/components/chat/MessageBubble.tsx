@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import {
   Copy, Download, Globe, FileText, RefreshCw, Sparkles,
   ChevronDown, ChevronRight, Folder, FolderOpen, Terminal,
-  Brain, File as FileIcon, Loader2, Wrench, CheckCircle2,
+  Brain, File as FileIcon, Wrench, CheckCircle2,
   Info, type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -46,25 +46,25 @@ function ThinkingAccordion({ content, isLive }: { content: string; isLive?: bool
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <CollapsibleTrigger asChild>
-        <button className="flex items-center gap-2 py-2 px-3 rounded border border-amber-500/20 bg-amber-500/5 hover:bg-amber-500/10 transition-all w-full group">
+        <button className="flex items-center gap-2 py-2 px-3 rounded border border-border bg-muted/30 hover:bg-muted/50 transition-all w-full group opacity-80">
           <div className="flex items-center gap-2 flex-1">
             {isLive ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+              <span className="text-[12px] font-mono text-muted-foreground animate-pulse">...</span>
             ) : (
-              <Brain className="w-3.5 h-3.5 text-amber-500" />
+              <Brain className="w-3.5 h-3.5 text-muted-foreground" />
             )}
-            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            <span className="text-xs font-medium text-foreground/80">
               {isLive ? 'Thinking...' : `Thought for a moment`}
             </span>
             {!isLive && (
-              <span className="text-[10px] text-amber-500/60 ml-1">{lines} step{lines !== 1 ? 's' : ''}</span>
+              <span className="text-[10px] text-muted-foreground ml-1">{lines} step{lines !== 1 ? 's' : ''}</span>
             )}
           </div>
-          <ChevronDown className={`w-3.5 h-3.5 text-amber-500/60 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-3.5 h-3.5 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent>
-        <div className="mt-1 ml-3 pl-3 border-l-2 border-amber-500/20 py-2 space-y-1">
+        <div className="mt-1 ml-3 pl-3 border-l-2 border-border py-2 space-y-1 opacity-80">
           {content.split('\n').filter(l => l.trim()).map((line, i) => (
             <p key={i} className="text-xs text-muted-foreground leading-relaxed font-mono">
               {line}
@@ -85,14 +85,14 @@ function ToolCallBubble({ name, args }: { name: string; args?: Record<string, un
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <CollapsibleTrigger asChild>
-        <button className="flex items-center gap-2 py-2 px-3 rounded border border-blue-500/20 bg-blue-500/5 hover:bg-blue-500/10 transition-all w-full group">
+        <button className="flex items-center gap-2 py-2 px-3 rounded border border-border bg-muted/20 hover:bg-muted/40 transition-all w-full group opacity-80">
           <span>{icon}</span>
-          <Wrench className="w-3 h-3 text-blue-500" />
-          <span className="text-xs font-medium text-blue-700 dark:text-blue-400">{name}</span>
+          <Wrench className="w-3 h-3 text-muted-foreground" />
+          <span className="text-xs font-medium text-foreground/80">{name}</span>
           <div className="flex-1" />
-          <Loader2 className="w-3 h-3 animate-spin text-blue-400" />
+          <span className="text-[11px] font-mono text-muted-foreground animate-pulse">...</span>
           {args && (
-            <ChevronDown className={`w-3 h-3 text-blue-500/60 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
           )}
         </button>
       </CollapsibleTrigger>
@@ -117,12 +117,12 @@ function ToolResultBubble({ name, result }: { name: string; result: string }) {
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <CollapsibleTrigger asChild>
-        <button className="flex items-center gap-2 py-1.5 px-3 rounded border border-emerald-500/20 bg-emerald-500/5 hover:bg-emerald-500/10 transition-all w-full">
-          <CheckCircle2 className="w-3 h-3 text-emerald-500" />
-          <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">{name || 'Tool'} — completed</span>
+        <button className="flex items-center gap-2 py-1.5 px-3 rounded border border-border bg-muted/20 hover:bg-muted/40 transition-all w-full opacity-80">
+          <CheckCircle2 className="w-3 h-3 text-muted-foreground" />
+          <span className="text-xs font-medium text-foreground/80">{name || 'Tool'} completed</span>
           <div className="flex-1" />
           {isLong && (
-            <ChevronDown className={`w-3 h-3 text-emerald-500/60 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+            <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
           )}
         </button>
       </CollapsibleTrigger>
@@ -237,6 +237,22 @@ function parseMessageContent(content: string) {
   return parts;
 }
 
+function extractReferences(content: string): string[] {
+  const urlRegex = /(https?:\/\/[^\s<>"')\]]+)/g;
+  const out = new Set<string>();
+  let match;
+  while ((match = urlRegex.exec(content)) !== null) {
+    const raw = match[1].replace(/[.,;:!?]+$/, '');
+    if (!raw) continue;
+    if (raw.length > 140) continue;
+    if (raw.includes('<') || raw.includes('>')) continue;
+    if (raw.includes('javascript:')) continue;
+    out.add(raw);
+    if (out.size >= 5) break;
+  }
+  return Array.from(out);
+}
+
 // ─── Markdown Renderer ──────────────────────────────────────────────────────
 
 function MarkdownContent({ content }: { content: string }) {
@@ -339,6 +355,7 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
   const isUser = message.role === 'user';
   const agentType = message._agentType || message.role;
   const modelName = models.find(m => m.id === activeModel)?.name || '';
+  const references = message._agentType === 'assistant' ? extractReferences(message.content) : [];
 
   const handleCopy = () => {
     navigator.clipboard.writeText(message.content);
@@ -397,7 +414,7 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
             {message.file_urls!.map((url, i) => <FilePreview key={i} url={url} />)}
           </div>
         )}
-        <div className="group relative bg-muted/50 border border-border/0 rounded px-5 py-3">
+        <div className="group relative bg-muted/40 border border-border/50 rounded-lg px-5 py-3">
           <p className="text-sm font-medium text-foreground leading-relaxed">{message.content}</p>
           <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
             <button onClick={handleCopy} className="p-1 rounded-md hover:bg-background/50 transition-colors text-muted-foreground">
@@ -414,15 +431,15 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
     <div className="flex flex-col items-start gap-1">
       {/* Avatar row */}
       <div className="flex items-center gap-1.5 mb-0.5 ml-0.5">
-        <div className="w-5 h-5 rounded-full bg-gradient-to-br from-primary/20 to-primary/5 flex items-center justify-center">
-          <Terminal className="w-2.5 h-2.5 text-primary" />
+        <div className="w-5 h-5 rounded-full bg-muted border border-border flex items-center justify-center">
+          <Terminal className="w-2.5 h-2.5 text-muted-foreground" />
         </div>
         <span className="text-[12px] font-medium text-muted-foreground">
           Maxxie{modelName ? ` · ${modelName}` : ''}
         </span>
         {message._isStreaming && (
           <span className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded bg-primary animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded bg-muted-foreground animate-pulse" />
           </span>
         )}
       </div>
@@ -464,6 +481,22 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
           }
           return null;
         })}
+
+        {references.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {references.map((url, i) => (
+              <a
+                key={`${url}-${i}`}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[11px] rounded-md border border-border px-2 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40"
+              >
+                Reference {i + 1}
+              </a>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Action buttons */}

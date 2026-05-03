@@ -7,6 +7,7 @@ class Session(Base):
     __tablename__ = "sessions"
 
     id = Column(String, primary_key=True, index=True)
+    title = Column(String, nullable=True)
     model = Column(String, nullable=False)
     workspace = Column(String, nullable=False)
     sandbox_dir = Column(String, nullable=False)

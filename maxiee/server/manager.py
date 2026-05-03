@@ -8,6 +8,7 @@ On server restart, all state is reconstructed from the database.
 """
 
 import json
+import re
 import uuid
 from datetime import datetime
 from sqlalchemy.orm import Session
@@ -148,6 +149,17 @@ class DBSessionManager:
             content_val = msg["content"]
             if isinstance(content_val, list):
                 content_val = json.dumps(content_val)
+
+            # Internal synthetic prompts should guide the live agent loop,
+            # but should not pollute persisted user-visible history/search.
+            is_internal_tool_prompt = (
+                msg.get("role") == "user"
+                and isinstance(content_val, str)
+                and content_val.startswith("Tool results:")
+            )
+            if is_internal_tool_prompt:
+                agent._db_last_msg_idx += 1
+                continue
             
             msg_tokens = agent.tracker.count_text(content_val)
 
@@ -161,6 +173,21 @@ class DBSessionManager:
             db.add(db_msg)
             agent._db_last_msg_idx += 1
 
+        # Generate and persist a better title once we have the first user prompt.
+        if not db_sess.title:
+            first_user_msg = next(
+                (
+                    msg for msg in agent.messages[1:]
+                    if msg.get("role") == "user"
+                    and not str(msg.get("content", "")).startswith("Tool results:")
+                ),
+                None,
+            )
+            if first_user_msg:
+                prompt_text = self._extract_user_text(first_user_msg.get("content"))
+                if prompt_text:
+                    db_sess.title = self._generate_chat_title(agent, prompt_text)
+
         db.commit()
 
         # Auto-index embeddings (best-effort)
@@ -170,6 +197,53 @@ class DBSessionManager:
                 vs.index_session(db, session_id)
         except Exception as e:
             logger.warning(f"Vector indexing failed for {session_id}: {e}")
+
+    def _extract_user_text(self, content) -> str:
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts = []
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "text":
+                    txt = str(item.get("text", "")).strip()
+                    if txt:
+                        parts.append(txt)
+            return " ".join(parts).strip()
+        return ""
+
+    def _fallback_title(self, text: str) -> str:
+        cleaned = " ".join(text.replace("\n", " ").split()).strip(" .,!?:;")
+        if not cleaned:
+            return "New Chat"
+        words = cleaned.split(" ")
+        return " ".join(words[:6])[:60] or "New Chat"
+
+    def _generate_chat_title(self, agent: MaxxieAgent, first_message: str) -> str:
+        fallback = self._fallback_title(first_message)
+        try:
+            prompt = (
+                "Generate a short, simple chat title from the user's first message.\n"
+                "Rules: 2-6 words, plain English, no quotes, no punctuation at end, no emojis.\n"
+                f"User message: {first_message}"
+            )
+            res = agent.client.chat.completions.create(
+                model=agent.config.model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.2,
+                max_tokens=20,
+                stream=False,
+            )
+            raw = (res.choices[0].message.content or "").strip().replace("\n", " ")
+            title = raw.strip(" \"'`.,!?;:-")
+            if not title:
+                return fallback
+            title_words = title.split()
+            if len(title_words) > 7:
+                title = " ".join(title_words[:7])
+            return title[:60]
+        except Exception as e:
+            logger.warning(f"Title generation failed: {e}")
+            return fallback
 
     # ── DB-Direct Read Methods (no agent needed) ─────────────────────────
 
@@ -182,12 +256,17 @@ class DBSessionManager:
         history = []
         for msg in db_sess.messages:
             content_val = msg.content
+            if msg.role == "user" and isinstance(content_val, str) and content_val.startswith("Tool results:"):
+                continue
             if content_val and content_val.strip().startswith('['):
                 try:
                     lst = json.loads(content_val)
                     content_val = "\n".join([item.get("text", "") for item in lst if item.get("type") == "text"])
                 except Exception:
                     pass
+            if isinstance(content_val, str):
+                # Strip internal tool tags from stored assistant text.
+                content_val = re.sub(r"<tool_call>[\s\S]*?<\/tool_call>", "", content_val, flags=re.IGNORECASE).strip()
             m = {"role": msg.role, "content": content_val, "created_at": msg.created_at.isoformat() if msg.created_at else None}
             if msg.file_urls:
                 m["file_urls"] = msg.file_urls.split(",")
@@ -260,7 +339,7 @@ class DBSessionManager:
             result.append({
                 "session_id": s.id,
                 "model": s.model,
-                "title": title,
+                "title": s.title or title,
                 "message_count": msg_count,
                 "tokens": f"{s.total_tokens or 0} tokens ({s.total_calls or 0} calls)",
                 "created_at": s.created_at.isoformat() if s.created_at else None,

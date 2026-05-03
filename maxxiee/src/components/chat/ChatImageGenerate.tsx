@@ -42,6 +42,7 @@ export default function ChatImageGenerate() {
     const { data: agentSessions = [] } = useQuery({
         queryKey: ['agent-sessions'],
         queryFn: () => maxxieApi.listSessions(),
+        refetchInterval: 5_000,
     });
 
     const agentConversations: Conversation[] = agentSessions.map(s => ({

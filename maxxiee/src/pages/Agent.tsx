@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from '@/components/ui/dropdown-menu';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { base44 } from '@/api/base44Client';
 import { maxxieApi, type AgentModel, type Artifact, type FilePreview as FilePreviewType } from '@/api/maxxieAgent';
 import { useMaxxieAgent, type AgentMessage } from '@/hooks/useMaxxieAgent';
 import Sidebar, { type Conversation } from '@/components/chat/Sidebar';
@@ -228,7 +227,7 @@ function AgentMessageBubble({ msg }: { msg: AgentMessage }) {
 // ─── Agent Page ─────────────────────────────────────────────────────────────
 
 export default function Agent() {
-  const { messages, isConnected, isProcessing, session, tokens, sendMessage, clearChat, switchModel, newSession, loadSession } = useMaxxieAgent();
+  const { messages, isConnected, isProcessing, session, tokens, speedMode, sendMessage, clearChat, switchModel, newSession, loadSession, closeSession } = useMaxxieAgent();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -237,6 +236,7 @@ export default function Agent() {
   const { data: agentSessions = [] } = useQuery({
     queryKey: ['agent-sessions'],
     queryFn: () => maxxieApi.listSessions(),
+    refetchInterval: 5_000,
   });
 
   const agentConversations: Conversation[] = agentSessions.map(s => ({
@@ -256,9 +256,9 @@ export default function Agent() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSend = (textToSend: string, fileUrls: string[]) => {
+  const handleSend = (textToSend: string, fileUrls: string[], selectedSpeedMode: string) => {
     if ((!textToSend.trim() && !fileUrls?.length) || isProcessing) return;
-    sendMessage(textToSend.trim(), fileUrls);
+    sendMessage(textToSend.trim(), fileUrls, selectedSpeedMode);
   };
 
   const handleDelete = async (idOrIds: string | string[]) => {
@@ -267,8 +267,7 @@ export default function Agent() {
       await Promise.all(ids.map(id => maxxieApi.deleteSession(id)));
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
       if (session?.session_id && ids.includes(session.session_id)) {
-        sessionStorage.removeItem('maxxie_session_id');
-        newSession();
+        closeSession();
       }
     } catch (e) {
       console.error(e);
@@ -341,9 +340,10 @@ export default function Agent() {
           {/* Chat area */}
           <ChatArea
             messages={messages}
-            onSend={(text, fileUrls) => handleSend(text, fileUrls)}
+            onSend={(text, fileUrls, selectedSpeedMode) => handleSend(text, fileUrls, selectedSpeedMode)}
             isLoading={isProcessing}
             renderMessage={(msg) => <AgentMessageBubble key={msg.id} msg={msg} />}
+            speedMode={speedMode}
             models={models}
             activeModel={session?.model}
             onModelSelect={switchModel}
