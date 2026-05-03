@@ -1,0 +1,304 @@
+"""
+DBSessionManager — fully database-backed session management.
+
+Design principle: The SQLite database is the ONLY source of truth.
+In-memory agent instances are short-lived working copies used during
+active WebSocket connections. Every mutation is persisted to DB immediately.
+On server restart, all state is reconstructed from the database.
+"""
+
+import json
+import uuid
+from datetime import datetime
+from sqlalchemy.orm import Session
+from agents import MaxxieAgent, AgentConfig
+from server import models
+from loguru import logger
+
+
+class DBSessionManager:
+    """Manages MaxxieAgent instances, backed by SQLite DB for persistence."""
+
+    def __init__(self):
+        # Short-lived cache: only holds agents during an active WebSocket connection.
+        # This is NOT the source of truth — the DB is.
+        self._active_agents: dict[str, MaxxieAgent] = {}
+        self._vector_store = None
+
+    @property
+    def vector_store(self):
+        """Lazy-init the vector store so config is read once."""
+        if self._vector_store is None:
+            try:
+                from server.vectorstore import VectorStore
+                config = AgentConfig()
+                self._vector_store = VectorStore(api_key=config.api_key, base_url=config.base_url)
+            except Exception as e:
+                logger.warning(f"VectorStore init failed: {e}")
+        return self._vector_store
+
+    # ── Agent Loading ────────────────────────────────────────────────────
+
+    def _load_agent_from_db(self, db: Session, session_id: str) -> MaxxieAgent | None:
+        """Reconstruct an agent from the database. Returns None if session doesn't exist."""
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return None
+
+        # Reconstruct agent with the stored config
+        config = AgentConfig()
+        config.model = db_sess.model
+        config.workspace = db_sess.workspace
+        config.sandbox_dir = db_sess.sandbox_dir
+
+        agent = MaxxieAgent(config)
+
+        # Restore token stats using the setters
+        agent.tracker.input_tokens = db_sess.input_tokens or 0
+        agent.tracker.output_tokens = db_sess.output_tokens or 0
+        agent.tracker.total_calls = db_sess.total_calls or 0
+
+        # Load message history from DB
+        agent.messages = [{"role": "system", "content": agent._system_prompt}]
+        for msg in db_sess.messages:
+            try:
+                content_val = json.loads(msg.content) if msg.content and msg.content.strip().startswith('[') else msg.content
+            except Exception:
+                content_val = msg.content
+
+            m = {"role": msg.role, "content": content_val}
+            if msg.file_urls:
+                m["file_urls"] = msg.file_urls.split(",")
+            agent.messages.append(m)
+
+        # Track how many messages are already in the DB
+        agent._db_last_msg_idx = len(db_sess.messages)
+
+        self._active_agents[session_id] = agent
+        return agent
+
+    # ── CRUD ─────────────────────────────────────────────────────────────
+
+    def get_or_create(self, db: Session, session_id: str | None = None) -> tuple[str, MaxxieAgent]:
+        """Get an existing session or create a new one. Always returns (session_id, agent)."""
+        if session_id:
+            # Check short-lived cache first
+            if session_id in self._active_agents:
+                return session_id, self._active_agents[session_id]
+            # Try loading from DB
+            agent = self._load_agent_from_db(db, session_id)
+            if agent:
+                return session_id, agent
+
+        # Create a new session
+        sid = session_id or str(uuid.uuid4())[:8]
+        config = AgentConfig()
+        agent = MaxxieAgent(config)
+
+        new_sess = models.Session(
+            id=sid,
+            model=agent.config.model,
+            workspace=agent.config.workspace,
+            sandbox_dir=agent.config.sandbox_dir
+        )
+        db.add(new_sess)
+        db.commit()
+
+        agent._db_last_msg_idx = 0
+        self._active_agents[sid] = agent
+        return sid, agent
+
+    def get(self, db: Session, session_id: str) -> MaxxieAgent | None:
+        """Get an agent by session ID. Loads from DB if not in cache."""
+        if session_id in self._active_agents:
+            return self._active_agents[session_id]
+        return self._load_agent_from_db(db, session_id)
+
+    def save_messages(self, db: Session, session_id: str, agent: MaxxieAgent):
+        """Save new messages to DB incrementally and update session stats."""
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return
+
+        # Sync aggregate token stats
+        db_sess.input_tokens = agent.tracker.input_tokens
+        db_sess.output_tokens = agent.tracker.output_tokens
+        db_sess.total_tokens = agent.tracker.total_tokens
+        db_sess.total_calls = agent.tracker.total_calls
+        db_sess.updated_at = datetime.utcnow()
+
+        # Determine which messages are new (not yet saved)
+        last_saved = getattr(agent, "_db_last_msg_idx", None)
+        if last_saved is None:
+            last_saved = db.query(models.Message).filter(
+                models.Message.session_id == session_id
+            ).count()
+            agent._db_last_msg_idx = last_saved
+
+        # agent.messages[0] is system prompt — skip it
+        new_messages = agent.messages[1 + last_saved:]
+
+        if not new_messages:
+            db.commit()  # Still commit stat changes
+            return
+
+        for msg in new_messages:
+            file_urls = ",".join(msg["file_urls"]) if "file_urls" in msg and msg["file_urls"] else None
+            
+            content_val = msg["content"]
+            if isinstance(content_val, list):
+                content_val = json.dumps(content_val)
+            
+            msg_tokens = agent.tracker.count_text(content_val)
+
+            db_msg = models.Message(
+                session_id=session_id,
+                role=msg["role"],
+                content=content_val,
+                file_urls=file_urls,
+                tokens=msg_tokens,
+            )
+            db.add(db_msg)
+            agent._db_last_msg_idx += 1
+
+        db.commit()
+
+        # Auto-index embeddings (best-effort)
+        try:
+            vs = self.vector_store
+            if vs:
+                vs.index_session(db, session_id)
+        except Exception as e:
+            logger.warning(f"Vector indexing failed for {session_id}: {e}")
+
+    # ── DB-Direct Read Methods (no agent needed) ─────────────────────────
+
+    def get_history_from_db(self, db: Session, session_id: str) -> list[dict] | None:
+        """Read message history directly from DB. Returns None if session doesn't exist."""
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return None
+
+        history = []
+        for msg in db_sess.messages:
+            content_val = msg.content
+            if content_val and content_val.strip().startswith('['):
+                try:
+                    lst = json.loads(content_val)
+                    content_val = "\n".join([item.get("text", "") for item in lst if item.get("type") == "text"])
+                except Exception:
+                    pass
+            m = {"role": msg.role, "content": content_val, "created_at": msg.created_at.isoformat() if msg.created_at else None}
+            if msg.file_urls:
+                m["file_urls"] = msg.file_urls.split(",")
+            history.append(m)
+        return history
+
+    def get_session_info_from_db(self, db: Session, session_id: str) -> dict | None:
+        """Read session metadata directly from DB. Returns None if session doesn't exist."""
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return None
+
+        msg_count = db.query(models.Message).filter(models.Message.session_id == session_id).count()
+        return {
+            "session_id": db_sess.id,
+            "model": db_sess.model,
+            "workspace": db_sess.workspace,
+            "sandbox_dir": db_sess.sandbox_dir,
+            "message_count": msg_count,
+            "input_tokens": db_sess.input_tokens or 0,
+            "output_tokens": db_sess.output_tokens or 0,
+            "total_tokens": db_sess.total_tokens or 0,
+            "total_calls": db_sess.total_calls or 0,
+            "created_at": db_sess.created_at.isoformat() if db_sess.created_at else None,
+            "updated_at": db_sess.updated_at.isoformat() if db_sess.updated_at else None,
+        }
+
+    def get_tokens_from_db(self, db: Session, session_id: str) -> dict | None:
+        """Read token stats directly from DB."""
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return None
+        return {
+            "input_tokens": db_sess.input_tokens or 0,
+            "output_tokens": db_sess.output_tokens or 0,
+            "total_tokens": db_sess.total_tokens or 0,
+            "total_calls": db_sess.total_calls or 0,
+            "summary": f"Tokens: ↑{db_sess.input_tokens or 0:,} ↓{db_sess.output_tokens or 0:,} (total: {db_sess.total_tokens or 0:,}) | API calls: {db_sess.total_calls or 0}",
+        }
+
+    def list_sessions(self, db: Session) -> list[dict]:
+        """List all sessions directly from DB. No agent loading required."""
+        sessions = db.query(models.Session).order_by(models.Session.updated_at.desc()).all()
+        result = []
+        for s in sessions:
+            # Get message count without loading all messages
+            msg_count = db.query(models.Message).filter(models.Message.session_id == s.id).count()
+
+            # Get title from first user message
+            title = "New Chat"
+            first_user_msg = (
+                db.query(models.Message)
+                .filter(
+                    models.Message.session_id == s.id,
+                    models.Message.role == "user",
+                )
+                .order_by(models.Message.id)
+                .first()
+            )
+            if first_user_msg and not first_user_msg.content.startswith("Tool results:"):
+                content_val = first_user_msg.content
+                if content_val and content_val.strip().startswith('['):
+                    try:
+                        lst = json.loads(content_val)
+                        content_val = "\n".join([item.get("text", "") for item in lst if item.get("type") == "text"])
+                    except Exception:
+                        pass
+                title = content_val[:50] + "..." if len(content_val) > 50 else content_val
+
+            result.append({
+                "session_id": s.id,
+                "model": s.model,
+                "title": title,
+                "message_count": msg_count,
+                "tokens": f"{s.total_tokens or 0} tokens ({s.total_calls or 0} calls)",
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+                "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+            })
+        return result
+
+    # ── Delete / Reset ───────────────────────────────────────────────────
+
+    def delete(self, db: Session, session_id: str) -> bool:
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if db_sess:
+            db.delete(db_sess)
+            db.commit()
+            self._active_agents.pop(session_id, None)
+            return True
+        return False
+
+    def reset(self, db: Session, session_id: str) -> bool:
+        # Reset in DB
+        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if not db_sess:
+            return False
+
+        db.query(models.Message).filter(models.Message.session_id == session_id).delete()
+        db_sess.input_tokens = 0
+        db_sess.output_tokens = 0
+        db_sess.total_tokens = 0
+        db_sess.total_calls = 0
+        db.commit()
+
+        # Reset in-memory agent if it exists
+        agent = self._active_agents.get(session_id)
+        if agent:
+            agent.reset()
+            agent._db_last_msg_idx = 0
+
+        return True
+
+
+manager = DBSessionManager()

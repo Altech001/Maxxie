@@ -1,0 +1,8 @@
+dist
+node_modules
+*.log
+*.env
+*.sqlite3
+*.db
+*.bak
+*.swp

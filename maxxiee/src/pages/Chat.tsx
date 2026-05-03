@@ -1,0 +1,128 @@
+import React, { useState, useEffect } from 'react';
+import { base44 } from '@/api/base44Client';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Menu } from 'lucide-react';
+import { maxxieApi } from '@/api/maxxieAgent';
+import Sidebar, { type Conversation } from '../components/chat/Sidebar';
+import ChatArea from '../components/chat/ChatArea';
+import { useMaxxieAgent } from '@/hooks/useMaxxieAgent';
+import { useSearchParams } from 'react-router-dom';
+
+// Import AgentMessageBubble from Agent page to render tool calls nicely
+// We will just copy the AgentMessageBubble component or if we can't import it,
+// we'll just map AgentMessage to ChatMessage for simple rendering.
+
+export default function Chat() {
+  const { messages, isProcessing, isConnected, session, sendMessage, newSession, loadSession, switchModel } = useMaxxieAgent();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Auto-load session from URL query param (?session=xxx)
+  useEffect(() => {
+    const urlSession = searchParams.get('session');
+    if (urlSession && isConnected && session?.session_id !== urlSession) {
+      loadSession(urlSession);
+      // Clean the URL so it doesn't re-trigger
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, isConnected, session, loadSession, setSearchParams]);
+
+  const { data: agentSessions = [] } = useQuery({
+    queryKey: ['agent-sessions'],
+    queryFn: () => maxxieApi.listSessions(),
+  });
+
+  const agentConversations: Conversation[] = agentSessions.map(s => ({
+    id: s.session_id,
+    title: s.title || `Chat (${s.model.split('/').pop()})`,
+  }));
+
+  const { data: modelsData } = useQuery({
+    queryKey: ['agent-models'],
+    queryFn: () => maxxieApi.listModels(),
+    staleTime: 60_000,
+  });
+  const models = modelsData?.models || [];
+
+  const handleNewChat = () => {
+    newSession();
+  };
+
+  const handleDelete = async (idOrIds: string | string[]) => {
+    try {
+      const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
+      await Promise.all(ids.map(id => maxxieApi.deleteSession(id)));
+      queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+      if (session?.session_id && ids.includes(session.session_id)) {
+        sessionStorage.removeItem('maxxie_session_id');
+        newSession();
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSend = async (text: string, fileUrls: string[]) => {
+    if ((!text.trim() && !fileUrls?.length) || isProcessing) return;
+    sendMessage(text, fileUrls);
+  };
+
+  const handleRegenerate = async (assistantIndex: number) => {
+    // Find the last user message before this assistant response
+    const prevUserMsg = messages.slice(0, assistantIndex).reverse().find(m => m.type === 'user');
+    if (prevUserMsg) {
+      sendMessage(prevUserMsg.content);
+    }
+  };
+
+  // Map AgentMessage to ChatMessage for ChatArea
+  // Include ALL message types so thinking/tool calls render properly
+  const mappedMessages = messages.map(m => ({
+    role: (m.type === 'user' ? 'user' : 'assistant') as 'user' | 'assistant',
+    content: m.content,
+    file_urls: m.file_urls,
+    timestamp: m.timestamp,
+    // Pass through the original type so MessageBubble can render tool calls, thinking, etc.
+    _agentType: m.type,
+    _toolName: m.toolName,
+    _toolArgs: m.toolArgs,
+    _isStreaming: m.isStreaming,
+  }));
+
+  return (
+    <div className="flex h-screen bg-background overflow-hidden">
+      <Sidebar
+        conversations={agentConversations}
+        activeId={session?.session_id || null}
+        onSelect={loadSession}
+        onNewChat={handleNewChat}
+        onDelete={handleDelete}
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-border">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="p-1.5 rounded-lg hover:bg-muted transition-colors"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+          <span className="text-sm font-semibold">Maxxie.ai</span>
+        </div>
+
+        <ChatArea
+          messages={mappedMessages}
+          onSend={handleSend}
+          onRegenerate={handleRegenerate}
+          isLoading={isProcessing}
+          models={models}
+          activeModel={session?.model}
+          onModelSelect={switchModel}
+        />
+      </div>
+    </div>
+  );
+}

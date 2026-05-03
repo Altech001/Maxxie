@@ -1,0 +1,41 @@
+{
+    "name": "Conversation",
+    "type": "object",
+    "properties": {
+        "title": {
+            "type": "string",
+            "description": "Title of the conversation"
+        },
+        "messages": {
+            "type": "array",
+            "description": "Array of messages in the conversation",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "role": {
+                        "type": "string",
+                        "enum": [
+                            "user",
+                            "assistant"
+                        ]
+                    },
+                    "content": {
+                        "type": "string"
+                    },
+                    "file_urls": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "timestamp": {
+                        "type": "string"
+                    }
+                }
+            }
+        }
+    },
+    "required": [
+        "title"
+    ]
+}
