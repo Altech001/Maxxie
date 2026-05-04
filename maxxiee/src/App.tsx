@@ -8,6 +8,7 @@ import UserNotRegisteredError from '@/components/UserNotRegisteredError';
 import Chat from '@/pages/Chat';
 import ChatImageGenerate from "./components/chat/ChatImageGenerate";
 import Agent from '@/pages/Agent';
+import Profile from '@/pages/Profile';
 // Add page imports here
 
 const AuthenticatedApp = () => {
@@ -39,6 +40,7 @@ const AuthenticatedApp = () => {
       <Route path="/" element={<Chat />} />
       <Route path='/create' element={<ChatImageGenerate />} />
       <Route path='/agent' element={<Agent />} />
+      <Route path='/profile' element={<Profile />} />
       <Route path="*" element={<PageNotFound />} />
     </Routes>
   );

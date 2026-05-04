@@ -1,27 +1,4 @@
-import React, { useState, useEffect } from 'react';
-import {
-  PenLine,
-  AudioLines,
-  ImageIcon,
-  Settings,
-  MoreVertical,
-  Flame,
-  Pin,
-  Pencil,
-  Download,
-  CheckSquare,
-  PanelLeftClose,
-  Workflow,
-  PanelLeftOpen,
-  ShieldCheck,
-  MessageSquareShare,
-  type LucideIcon,
-  Flower,
-  ArchiveRestoreIcon,
-  PersonStandingIcon,
-  Terminal,
-  Search,
-} from 'lucide-react';
+import { maxxieApi, type SearchResult } from '@/api/maxxieAgent';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,10 +12,29 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
-import CustomizeModal from './CustomizeModal';
+import {
+  ArchiveRestoreIcon,
+  CheckSquare,
+  Flame,
+  Flower,
+  Moon,
+  MoreVertical,
+  PanelLeftOpen,
+  Pencil,
+  PenLine,
+  PersonStandingIcon,
+  Pin,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Terminal,
+  type LucideIcon
+} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import ArtifactDialog from '../context/artifactdialog';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { maxxieApi, type SearchResult } from '@/api/maxxieAgent';
+import CustomizeModal from './CustomizeModal';
 
 export interface Conversation {
   id: string;
@@ -82,6 +78,31 @@ export default function Sidebar({
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+
+  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'));
+
+  useEffect(() => {
+    const theme = localStorage.getItem('theme');
+    if (theme === 'dark' || (!theme && document.documentElement.classList.contains('dark'))) {
+      document.documentElement.classList.add('dark');
+      setIsDark(true);
+    } else if (theme === 'light') {
+      document.documentElement.classList.remove('dark');
+      setIsDark(false);
+    }
+  }, []);
+
+  const toggleDarkMode = () => {
+    if (isDark) {
+      document.documentElement.classList.remove('dark');
+      localStorage.setItem('theme', 'light');
+      setIsDark(false);
+    } else {
+      document.documentElement.classList.add('dark');
+      localStorage.setItem('theme', 'dark');
+      setIsDark(true);
+    }
+  };
 
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('maxxie_pinned') || '[]'); } catch { return []; }
@@ -189,21 +210,21 @@ export default function Sidebar({
         onClose?.();
       }
     },
-    {
-      icon: Terminal, label: 'Agent Mode', onClick: () => {
-        if (location.pathname !== '/agent') {
-          navigate('/agent');
-        }
-        onClose?.();
-      }
-    },
+    // {
+    //   icon: Terminal, label: 'Agent Mode', onClick: () => {
+    //     if (location.pathname !== '/agent') {
+    //       navigate('/agent');
+    //     }
+    //     onClose?.();
+    //   }
+    // },
   ];
 
   /* ── COLLAPSED (icon-only) sidebar ── */
   if (collapsed) {
     return (
       <TooltipProvider delayDuration={150}>
-        <aside className="hidden lg:flex flex-col items-center w-[56px] border-r border-sidebar-border h-full py-3 gap-1 shrink-0">
+        <aside className="hidden lg:flex flex-col items-center w-[56px] border-r border-sidebar-border bg-background h-full py-3 gap-1 shrink-0">
           <div className="w-7 h-7 rounded-full  flex items-center justify-center mb-2">
             <img src='/logo.png' alt="logo" className='w-7 h-7 object-cover rounded-full' />
           </div>
@@ -278,7 +299,7 @@ export default function Sidebar({
         className={`
         fixed lg:static inset-y-0 left-0 z-50
         w-[240px] shrink-0 border-r border-sidebar-border
-        flex flex-col h-full bg-white
+        flex flex-col h-full bg-background
         transition-transform duration-200
         ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
       `}
@@ -297,7 +318,7 @@ export default function Sidebar({
             title="Hide sidebar crtl + h"
           >
             {/* <PanelLeftClose className="w-4 h-4" /> */}
-            <img src="/image.png" alt="" className='w-5 h-5 rounded-full' />
+            <img src="/image.png" alt="" className='w-5 h-5 rounded-full dark:invert' />
           </button>
         </div>
 
@@ -480,9 +501,19 @@ export default function Sidebar({
             >
               <DropdownMenuItem
                 className="rounded-lg gap-3 py-2.5 text-[13px] cursor-pointer"
-
+                onClick={() => navigate('/profile')}
               >
                 <PersonStandingIcon className="w-4 h-4 text-muted-foreground" /> Profile
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="rounded-lg gap-3 py-2.5 text-[13px] cursor-pointer"
+                onClick={(e) => {
+                  e.preventDefault();
+                  toggleDarkMode();
+                }}
+              >
+                {isDark ? <Sun className="w-4 h-4 text-muted-foreground" /> : <Moon className="w-4 h-4 text-muted-foreground" />}
+                {isDark ? 'Light Mode' : 'Dark Mode'}
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="rounded-lg gap-3 py-2.5 text-[13px] cursor-pointer"

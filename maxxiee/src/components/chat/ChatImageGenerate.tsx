@@ -3,12 +3,14 @@ import {
     Image as ImageIcon, ArrowUp, X, Menu, Images,
     Download, Trash2, RefreshCw, Sparkles, Loader2, Check,
     LoaderPinwheel,
+    Bot,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { maxxieApi } from '@/api/maxxieAgent';
 import Sidebar, { type Conversation } from './Sidebar';
 import { toast } from 'sonner';
+import { useListImages } from '@/hooks/listimages';
 
 interface GeneratedImage {
     id: string;
@@ -33,8 +35,11 @@ export default function ChatImageGenerate() {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
     const queryClient = useQueryClient();
-    
+
     const currentSessionId = searchParams.get('session');
+
+    // Fetch inspiring images for the empty state gallery
+    const { data: pexelsData, isLoading: pexelsLoading } = useListImages('creative digital art', 20);
 
     const isGenerating = images.some(img => img.status === 'generating');
 
@@ -129,14 +134,14 @@ export default function ChatImageGenerate() {
 
         setImages(prev => [...prev, newImg]);
         setText('');
-        
+
         // Store image file reference to clear it later
         const refFile = imageFile;
         removeImage();
 
         try {
             let referenceImageUrl = '';
-            
+
             // Step 0: Upload reference image if exists
             if (refFile) {
                 const formData = new FormData();
@@ -154,8 +159,8 @@ export default function ChatImageGenerate() {
             const response = await fetch('/api/v1/generate/image', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ 
-                    prompt, 
+                body: JSON.stringify({
+                    prompt,
                     session_id: currentSessionId,
                     image_url: referenceImageUrl
                 }),
@@ -268,7 +273,7 @@ export default function ChatImageGenerate() {
     };
 
     return (
-        <div className="flex h-screen bg-background overflow-hidden">
+        <div className="flex h-screen bg-background overflow-hidden custom-scrollbar ">
             <Sidebar
                 conversations={agentConversations}
                 activeId={null}
@@ -293,137 +298,166 @@ export default function ChatImageGenerate() {
                 {/* Canvas area */}
                 <div className="flex-1 flex flex-col overflow-hidden">
                     <div ref={canvasRef} className="flex-1 overflow-y-auto">
-                        <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
-                            {images.length === 0 && (
-                                <div className="flex flex-col items-center justify-center min-h-[60vh]">
-                                    <h1 className="text-2xl font-semibold text-foreground mb-2 tracking-tight">
+                        {images.length === 0 ? (
+                            <div className="relative w-full h-full flex flex-col items-center justify-center overflow-hidden">
+                                {/* Foreground Text (Centered over everything) */}
+                                <div className="relative z-20 text-center px-4 pointer-events-none pb-12">
+                                    <h1 className="text-4xl sm:text-5xl font-bold text-foreground tracking-tight mb-4 drop-shadow-xl shadow-black/50">
                                         Image Studio
                                     </h1>
-                                    <p className="text-sm text-muted-foreground max-w-sm text-center">
-                                        Describe the image you want and Maxxie will generate it using AI. You can download, delete, or regenerate any result.
+                                    <p className="text-sm sm:text-base text-foreground/80 max-w-lg mx-auto drop-shadow-md shadow-black font-medium">
+                                        Describe the image you want and Maxxie will generate it using AI. Let your creativity flow!
                                     </p>
                                 </div>
-                            )}
 
-                            {images.map(img => (
-                                <div key={img.id} className="flex flex-col gap-3">
-                                    {/* User prompt bubble */}
-                                    <div className="flex justify-end">
-                                        <div className="bg-muted/50 rounded-xl rounded-br-none px-4 py-2.5 max-w-[80%] relative">
-                                            <div className="absolute bottom-0 right-0 w-2 h-2 rounded-full  ml-2"></div>
-                                            {/* Reference Image in history */}
-                                            {img.originalPrompt === text && imagePreviewUrl && (
-                                                <div className="mb-2 rounded-lg overflow-hidden border border-border/20">
-                                                    <img src={imagePreviewUrl} alt="Reference" className="max-w-full h-auto max-h-40 object-cover" />
-                                                </div>
-                                            )}
-                                            <p className="text-sm font-medium text-foreground">{img.originalPrompt}</p>
+                                {/* Background Masonry layer */}
+                                <div className="absolute inset-0 z-0 overflow-hidden px-4 sm:px-6 pt-4 pb-20 pointer-events-none">
+                                    <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-background to-transparent z-30 pointer-events-none" />
+                                    {pexelsLoading ? (
+                                        <div className="flex items-center justify-center h-full">
+                                            <Loader2 className="w-8 h-8 animate-spin text-primary" />
                                         </div>
-                                    </div>
+                                    ) : (
+                                        <div className="columns-2 md:columns-3 lg:columns-4 xl:columns-5 gap-4 space-y-4">
+                                            {pexelsData?.photos.map((photo) => (
+                                                <div
+                                                    key={photo.id}
+                                                    className="break-inside-avoid relative rounded-2xl overflow-hidden bg-background pointer-events-none"
+                                                >
+                                                    {/* Overlay to push it behind a bit */}
+                                                    <div className="absolute inset-0 bg-background/40 z-10 pointer-events-none" />
 
-                                    {/* Image result */}
-                                    <div className="flex items-start gap-2">
-                                        <div className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 mt-1">
-                                            <Sparkles className="w-3 h-3 text-white" />
+                                                    <img
+                                                        src={photo.src.large}
+                                                        alt={photo.alt}
+                                                        className="w-full h-auto object-cover opacity-30 blur-md pointer-events-none"
+                                                        loading="lazy"
+                                                    />
+                                                </div>
+                                            ))}
                                         </div>
-                                        <div className="flex-1 min-w-0">
-                                            {img.status === 'generating' && (
-                                                <div className="rounded-xl max-w-[400px] border border-border/20 overflow-hidden bg-sidebar-primary-foreground">
-                                                    <div className="aspect-square flex flex-col items-center justify-center gap-4 bg-muted/30">
-                                                        <div className="relative">
-                                                            <LoaderPinwheel className="w-8 h-8 text-violet-500 animate-spin" />
-                                                        </div>
-                                                        <div className="text-center space-y-2">
-                                                            <p className="text-sm font-medium text-foreground">{img.stage || 'Generating image...'}</p>
-                                                            <div className="w-48 h-1.5 bg-muted rounded-full overflow-hidden">
-                                                                <div
-                                                                    className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
-                                                                    style={{ width: `${img.progress}%` }}
-                                                                />
-                                                            </div>
-                                                            <div className="flex items-center justify-center gap-2">
-                                                                <span className="text-[11px] text-muted-foreground">{Math.round(img.progress)}%</span>
-                                                                <span className="text-[10px] text-muted-foreground/40">•</span>
-                                                                <span className="text-[11px] text-muted-foreground italic">Flux engine</span>
-                                                            </div>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            )}
-
-                                            {img.status === 'error' && (
-                                                <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-6 flex flex-col items-center gap-3 max-w-md">
-                                                    <X className="w-8 h-8 text-destructive/60" />
-                                                    <p className="text-sm text-destructive font-medium">Failed to generate</p>
-                                                    <p className="text-xs text-muted-foreground">{img.error}</p>
-                                                    <button
-                                                        onClick={() => handleRegenerate(img)}
-                                                        className="flex items-center gap-2 px-4 py-2 rounded-lg bg-foreground text-background text-xs font-medium hover:opacity-90 transition-opacity"
-                                                    >
-                                                        <RefreshCw className="w-3.5 h-3.5" /> Retry
-                                                    </button>
-                                                </div>
-                                            )}
-
-                                            {img.status === 'done' && (
-                                                <div className="space-y-2">
-                                                    <div className="relative group rounded-xl overflow-hidden border border-border shadow-sm max-w-md">
-                                                        <img src={img.url} alt="Generated" className="w-full h-auto" loading="lazy" />
-                                                        {/* Overlay actions */}
-                                                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-end justify-center pb-4 opacity-0 group-hover:opacity-100">
-                                                            <div className="flex gap-2">
-                                                                <button
-                                                                    onClick={() => handleDownload(img)}
-                                                                    className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
-                                                                    title="Download"
-                                                                >
-                                                                    <Download className="w-4 h-4" />
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => handleRegenerate(img)}
-                                                                    className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
-                                                                    title="Regenerate"
-                                                                >
-                                                                    <RefreshCw className="w-4 h-4" />
-                                                                </button>
-                                                                <button
-                                                                    onClick={() => handleDeleteImage(img.id)}
-                                                                    className="p-2.5 rounded-full bg-white/90 text-destructive hover:bg-white shadow-lg transition-all"
-                                                                    title="Delete"
-                                                                >
-                                                                    <Trash2 className="w-4 h-4" />
-                                                                </button>
-                                                            </div>
-                                                        </div>
-                                                        {/* Done badge */}
-                                                        <div className="absolute bottom-3 right-3 bg-transparent backdrop-blur-sm rounded-full px-2.5 py-1 flex items-center gap-1.5 shadow-sm">
-                                                            <img src="/logo.png" className="h-6 w-6" />
-                                                            <span className="text-[10px] font-medium text-white">MaxxieAI</span>
-                                                        </div>
-                                                    </div>
-                                                    {/* Action buttons below image */}
-                                                    <div className="flex items-center gap-1 max-w-md">
-                                                        <button onClick={() => handleDownload(img)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground" title="Download">
-                                                            <Download className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button onClick={() => handleRegenerate(img)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground" title="Regenerate">
-                                                            <RefreshCw className="w-3.5 h-3.5" />
-                                                        </button>
-                                                        <button onClick={() => handleDeleteImage(img.id)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-destructive" title="Delete">
-                                                            <Trash2 className="w-3.5 h-3.5" />
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
+                                    )}
                                 </div>
-                            ))}
-                        </div>
+                            </div>
+                        ) : (
+                            <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
+                                {images.map(img => (
+                                    <div key={img.id} className="flex flex-col gap-3">
+                                        {/* User prompt bubble */}
+                                        <div className="flex justify-end">
+                                            <div className="bg-muted/50 rounded-xl rounded-br-none px-4 py-2.5 max-w-[80%] relative">
+                                                <div className="absolute bottom-0 right-0 w-2 h-2 rounded-full  ml-2"></div>
+                                                {/* Reference Image in history */}
+                                                {img.originalPrompt === text && imagePreviewUrl && (
+                                                    <div className="mb-2 rounded-lg overflow-hidden border border-border/20">
+                                                        <img src={imagePreviewUrl} alt="Reference" className="max-w-full h-auto max-h-40 object-cover" />
+                                                    </div>
+                                                )}
+                                                <p className="text-sm font-medium text-foreground">{img.originalPrompt}</p>
+                                            </div>
+                                        </div>
+
+                                        {/* Image result */}
+                                        <div className="flex items-start gap-2">
+                                            <div className="flex-1 min-w-0">
+                                                {img.status === 'generating' && (
+                                                    <div className="rounded-xl max-w-[400px] border border-border/20 overflow-hidden bg-sidebar-primary-foreground dark:bg-sidebar-primary/20">
+                                                        <div className="aspect-square flex flex-col items-center justify-center gap-4 bg-muted/30">
+                                                            <div className="relative">
+                                                                <LoaderPinwheel className="w-8 h-8 text-violet-500 dark:text-primary animate-spin" />
+                                                            </div>
+                                                            <div className="text-center space-y-2">
+                                                                <p className="text-sm font-medium text-foreground">{img.stage || 'Generating image...'}</p>
+                                                                <div className="w-48 h-1.5 bg-muted rounded-full overflow-hidden">
+                                                                    <div
+                                                                        className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
+                                                                        style={{ width: `${img.progress}%` }}
+                                                                    />
+                                                                </div>
+                                                                <div className="flex items-center justify-center gap-2">
+                                                                    <span className="text-[11px] text-muted-foreground">{Math.round(img.progress)}%</span>
+                                                                    <span className="text-[10px] text-muted-foreground/40">•</span>
+                                                                    <span className="text-[11px] text-muted-foreground italic">Maxxie Studio</span>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                )}
+
+                                                {img.status === 'error' && (
+                                                    <div className="border border-destructive/30 bg-destructive/5 p-6 flex flex-col items-center gap-3 max-w-md">
+                                                        <img src="/error.png" alt="error" className="w-10 h-10 dark:invert" />
+                                                        <p className="text-sm text-destructive font-medium">No Model / Network</p>
+                                                        <p className="text-xs text-muted-foreground">{img.error}</p>
+                                                        <button
+                                                            onClick={() => handleRegenerate(img)}
+                                                            className="flex items-center gap-2 px-4 py-2 rounded bg-foreground text-background text-xs font-medium hover:opacity-90 transition-opacity"
+                                                        >
+                                                            <RefreshCw className="w-3.5 h-3.5" /> Retry
+                                                        </button>
+                                                    </div>
+                                                )}
+
+                                                {img.status === 'done' && (
+                                                    <div className="space-y-2">
+                                                        <div className="relative group rounded-xl overflow-hidden border border-border shadow-sm max-w-md">
+                                                            <img src={img.url} alt="Generated" className="w-full h-auto" loading="lazy" />
+                                                            {/* Overlay actions */}
+                                                            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-end justify-center pb-4 opacity-0 group-hover:opacity-100">
+                                                                <div className="flex gap-2">
+                                                                    <button
+                                                                        onClick={() => handleDownload(img)}
+                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
+                                                                        title="Download"
+                                                                    >
+                                                                        <Download className="w-4 h-4" />
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => handleRegenerate(img)}
+                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
+                                                                        title="Regenerate"
+                                                                    >
+                                                                        <RefreshCw className="w-4 h-4" />
+                                                                    </button>
+                                                                    <button
+                                                                        onClick={() => handleDeleteImage(img.id)}
+                                                                        className="p-2.5 rounded-full bg-white/90 text-destructive hover:bg-white shadow-lg transition-all"
+                                                                        title="Delete"
+                                                                    >
+                                                                        <Trash2 className="w-4 h-4" />
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                            {/* Done badge */}
+                                                            <div className="absolute bottom-3 right-3 bg-transparent backdrop-blur-sm rounded-full px-2.5 py-1 flex items-center gap-1.5 shadow-sm">
+                                                                <img src="/logo.png" className="h-6 w-6" />
+                                                                <span className="text-[10px] font-medium text-white">MaxxieAI</span>
+                                                            </div>
+                                                        </div>
+                                                        {/* Action buttons below image */}
+                                                        <div className="flex items-center gap-1 max-w-md">
+                                                            <button onClick={() => handleDownload(img)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground" title="Download">
+                                                                <Download className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button onClick={() => handleRegenerate(img)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground" title="Regenerate">
+                                                                <RefreshCw className="w-3.5 h-3.5" />
+                                                            </button>
+                                                            <button onClick={() => handleDeleteImage(img.id)} className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-destructive" title="Delete">
+                                                                <Trash2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
                     </div>
 
                     {/* Input area — always at bottom */}
-                    <div className="border-t border-border/50 bg-background px-4 py-3">
+                    <div className="bg-background">
                         <div className="max-w-3xl mx-auto">
                             <div className="relative border border-border hover:border-primary/20 bg-card rounded-2xl transition-all duration-200 focus-within:border-primary/30">
                                 {imagePreviewUrl && (

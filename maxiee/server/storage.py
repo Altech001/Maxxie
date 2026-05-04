@@ -58,5 +58,5 @@ def upload_to_cloudary(file_content: bytes, filename: str) -> str:
         db.close()
 
     # Return the predefined local routed URL
-    return f"http://localhost:8000/blob/maxxie/{filename}"
+    return f"/blob/maxxie/{filename}"
 

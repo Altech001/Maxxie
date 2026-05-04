@@ -1,8 +1,8 @@
 import React, { useState, useRef, type ChangeEvent } from 'react';
-import { ArrowUp, Paperclip, Zap, X, FileText, BrainCog, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Paperclip, Zap, X, FileText, BrainCog, type LucideIcon, Sparkles } from 'lucide-react';
 import { maxxieApi } from '@/api/maxxieAgent';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { toast } from 'sonner';
 import { useFileScanner } from '@/hooks/useFileScanner';
@@ -19,6 +19,15 @@ const SPEED_MODES: SpeedMode[] = [
   { id: 'reasoning', label: 'Reasoning', desc: 'Takes a moment to respond', icon: BrainCog },
   { id: 'fast', label: 'Fast', desc: 'Answers right away', icon: Zap },
 ];
+
+function ModelIcon({ name }: { name: string }) {
+  if (name?.toLowerCase().includes('llama')) return <span className="text-[10px] font-bold text-purple-500">🦙</span>;
+  if (name?.toLowerCase().includes('mistral')) return <span className="text-[10px] font-bold text-blue-500">M</span>;
+  if (name?.toLowerCase().includes('deepseek')) return <span className="text-[10px] font-bold text-emerald-500">DS</span>;
+  if (name?.toLowerCase().includes('gemma')) return <span className="text-[10px] font-bold text-blue-400">G</span>;
+  if (name?.toLowerCase().includes('qwen')) return <span className="text-[10px] font-bold text-violet-500">Q</span>;
+  return <span className="text-[10px] font-bold text-muted-foreground">AI</span>;
+}
 
 import { type AgentModel } from '@/api/maxxieAgent';
 
@@ -95,31 +104,61 @@ export default function ChatInput({ onSend, isLoading, emptyState, models = [], 
   };
 
   return (
-    <div className={`w-full ${emptyState ? 'max-w-4xl' : 'max-w-4xl'} mx-auto px-4 pb-4`}>
-      {files.length > 0 && (
-        <div className="flex flex-wrap gap-2 mb-2 px-1">
-          {files.map((file, i) => {
-            const isImage = /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(file.name) || file.url.includes('image');
-            return (
-              <div key={i} className="flex items-center gap-2 bg-muted rounded pl-2 pr-3 py-1.5 text-xs relative group overflow-hidden">
-                {isImage ? (
-                  <img src={file.url} alt={file.name} className="w-8 h-8 rounded object-cover shadow-sm bg-background" />
-                ) : (
-                  <div className="w-8 h-8 rounded bg-background flex items-center justify-center shadow-sm">
-                    <FileText className="w-4 h-4 text-muted-foreground" />
-                  </div>
-                )}
-                <span className="truncate max-w-[120px] font-medium">{file.name}</span>
-                <button onClick={() => removeFile(i)} className="text-muted-foreground hover:text-foreground hover:bg-background rounded-md p-1 transition-colors">
-                  <X className="w-3 h-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+    <div className={`w-full ${emptyState ? 'max-w-5xl' : 'max-w-5xl'} mx-auto px-4 pb-4`}>
+      <div className="relative border border-border hover:border-primary/20 rounded-2xl bg-card shadow-sm transition-all duration-200 focus-within:border-primary/30">
+        {files.length > 0 && (
+          <div className="px-4 pt-3 flex flex-wrap gap-3">
+            {files.map((file, i) => {
+              const isImage = /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(file.name) || file.url.includes('image');
+              const isPdf = /\.(pdf)$/i.test(file.name) || file.url.includes('pdf');
 
-      <div className="relative border border-border hover:border-primary/20 rounded-2xl bg-card shadow-sm">
+              const handleFileClick = () => {
+                if (isImage || isPdf) {
+                  window.open(file.url, '_blank');
+                } else {
+                  const a = document.createElement('a');
+                  a.href = file.url;
+                  a.download = file.name;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                }
+              };
+
+              if (isImage) {
+                return (
+                  <div key={i} className="group relative inline-block">
+                    <div onClick={handleFileClick} className="bg-white p-1 rounded-lg shadow-sm border border-border/50 transition-all group-hover:scale-105 cursor-pointer" title="Click to view">
+                      <img src={file.url} alt={file.name} className="h-12 w-auto max-w-[120px] object-contain rounded-md" />
+                    </div>
+                    <button
+                      onClick={(e) => { e.stopPropagation(); removeFile(i); }}
+                      className="absolute -top-1.5 -right-1.5 p-0.5 bg-foreground text-background rounded-full shadow-sm hover:opacity-80"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
+              }
+
+              return (
+                <div key={i} className="flex items-center gap-2 bg-muted rounded pl-2 pr-3 py-1.5 text-xs relative group overflow-hidden border border-border h-[56px]">
+                  <div onClick={handleFileClick} className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity" title="Click to view or download">
+                    <div className="w-8 h-8 rounded bg-background flex items-center justify-center shadow-sm relative">
+                      <FileText className="w-4 h-4 text-muted-foreground" />
+                      {isPdf && <span className="absolute -bottom-1 -right-1 bg-red-500 text-white text-[8px] font-bold px-1 py-0.5 rounded">PDF</span>}
+                    </div>
+                    <span className="truncate max-w-[120px] font-medium hover:underline">{file.name}</span>
+                  </div>
+                  <button onClick={(e) => { e.stopPropagation(); removeFile(i); }} className="text-muted-foreground hover:text-foreground hover:bg-background rounded-md p-1 transition-colors ml-1">
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           value={text}
@@ -127,8 +166,8 @@ export default function ChatInput({ onSend, isLoading, emptyState, models = [], 
           onKeyDown={handleKeyDown}
           placeholder={emptyState ? 'Ask anything privately' : 'Reply...'}
           rows={1}
-          className="w-full resize-none bg-transparent px-4 pt-3 pb-11 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-          style={{ minHeight: '44px', maxHeight: '160px' }}
+          className={`w-full resize-none bg-transparent px-4 ${files.length > 0 ? 'pt-2' : 'pt-3'} pb-11 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none`}
+          style={{ minHeight: files.length > 0 ? '54px' : '44px', maxHeight: '160px' }}
         />
 
         <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between">
@@ -157,9 +196,9 @@ export default function ChatInput({ onSend, isLoading, emptyState, models = [], 
           </div>
 
           <div className="flex items-center gap-1.5">
-            <DropdownMenu>
+            <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
-                <button className="flex items-center gap-1 text-xs font-medium text-primary hover:opacity-80 transition-opacity px-1 py-1 rounded">
+                <button type="button" className="flex items-center gap-1 text-xs font-medium text-primary hover:opacity-80 transition-opacity px-1 py-1 rounded">
                   <currentMode.icon className="w-3.5 h-3.5" />
                   <span>{currentMode.label}</span>
                 </button>
@@ -181,25 +220,24 @@ export default function ChatInput({ onSend, isLoading, emptyState, models = [], 
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {models && models.length > 0 && (
-              <DropdownMenu>
+            {models.length > 0 && (
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-1 text-xs font-medium text-foreground border border-border rounded px-2.5 py-1.5 hover:bg-muted transition-colors">
-                    <span className="truncate max-w-[120px]">{models.find(m => m.id === activeModel)?.name || 'Select Model'}</span>
-                    <svg className="w-3 h-3 ml-0.5 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <path d="m6 9 6 6 6-6" />
-                    </svg>
+                  <button type="button" title="Change model" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
+                    {models.find(m => m.id === activeModel)?.name}
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56 max-h-64 overflow-y-auto rounded shadow-lg p-1.5" sideOffset={8}>
-                  {models.map((m) => (
-                    <DropdownMenuItem
-                      key={m.id}
-                      onClick={() => onModelSelect?.(m.id)}
-                      className={`rounded-lg px-3 py-2 text-[13px] cursor-pointer flex flex-col items-start gap-0.5 ${activeModel === m.id ? 'bg-muted font-medium' : ''}`}
-                    >
-                      <span>{m.name}</span>
-                      <span className="text-[10px] text-muted-foreground">{m.provider} · {m.category}</span>
+                <DropdownMenuContent align="start" className="w-52 rounded-xl shadow-lg p-1.5" sideOffset={8}>
+                  <DropdownMenuLabel className="text-[11px] text-muted-foreground font-normal px-3 py-1.5">
+                    Change model
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {models.slice(0, 8).map((m) => (
+                    <DropdownMenuItem key={m.id} onClick={() => onModelSelect?.(m.id)} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
+                      <span className="w-4 h-4 flex items-center justify-center shrink-0">
+                        <ModelIcon name={m.name} />
+                      </span>
+                      {m.name}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -218,7 +256,7 @@ export default function ChatInput({ onSend, isLoading, emptyState, models = [], 
       </div>
 
       <p className="text-center text-[11px] text-muted-foreground mt-2">
-        AI can make{' '}<span className="underline font-medium cursor-pointer text-destructive">mistakes</span>.
+        Maxxie AI can make{' '}<span className="underline font-medium cursor-pointer text-destructive">Mistakes{' '}</span>{' '}Review and check before using.
       </p>
     </div>
   );

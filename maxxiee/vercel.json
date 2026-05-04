@@ -1,0 +1,23 @@
+{
+  "routes": [
+    {
+      "src": "/api/(.*)",
+      "dest": "https://maxiee.vercel.app/api/$1"
+    },
+    {
+      "src": "/ws/(.*)",
+      "dest": "ws://maxiee.vercel.app/ws/$1"
+    },
+    {
+      "src": "/blob/maxxie/(.*)",
+      "dest": "https://maxiee.vercel.app/blob/maxxie/$1"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "/.*",
+      "dest": "/index.html"
+    }
+  ]
+}

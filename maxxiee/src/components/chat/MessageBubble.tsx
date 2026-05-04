@@ -192,17 +192,31 @@ function DirectoryPreview({ path, itemsStr }: { path: string; itemsStr: string }
 function FilePreview({ url }: { url: string }) {
   const isPDF = url?.toLowerCase().includes('.pdf') || url?.toLowerCase().includes('pdf');
   const isImage = /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(url) || url?.includes('image');
+
+  const handleFileClick = () => {
+    if (isImage || isPDF) {
+      window.open(url, '_blank');
+    } else {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = url.split('/').pop() || 'download';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+  };
+
   return (
-    <div className="rounded-xl bg-accent/60 p-3 flex items-center gap-3 max-w-xs">
+    <div onClick={handleFileClick} className="rounded-xl bg-accent/60 p-3 flex items-center gap-3 max-w-xs cursor-pointer hover:opacity-80 transition-opacity" title="Click to view or download">
       {isImage ? (
         <img src={url} alt="" className="w-12 h-12 rounded-lg object-cover" />
       ) : (
-        <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center relative">
+        <div className="w-12 h-12 rounded-lg bg-muted flex items-center justify-center relative shadow-sm">
           <FileText className="w-5 h-5 text-muted-foreground" />
           {isPDF && <span className="absolute -bottom-1 -right-1 bg-red-500 text-white text-[8px] font-bold px-1 py-0.5 rounded">PDF</span>}
         </div>
       )}
-      <span className="text-xs text-muted-foreground truncate">Attached file</span>
+      <span className="text-xs font-medium text-foreground truncate hover:underline">Attached file</span>
     </div>
   );
 }
