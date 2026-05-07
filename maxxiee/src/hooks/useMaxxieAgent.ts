@@ -29,6 +29,13 @@ interface TokenStats {
 
 const API = '/api/v1';
 
+function generateId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
+}
+
 export function useMaxxieAgent() {
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [isConnected, setIsConnected] = useState(true);
@@ -66,7 +73,7 @@ export function useMaxxieAgent() {
             updated[updated.length - 1] = { ...last, content: last.content + String(data.content || '') };
             return updated;
           }
-          return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: String(data.content || ''), timestamp: ts, isStreaming: true }];
+          return [...filtered, { id: generateId(), type: 'assistant', content: String(data.content || ''), timestamp: ts, isStreaming: true }];
         });
         break;
       case 'text':
@@ -78,7 +85,7 @@ export function useMaxxieAgent() {
             updated[updated.length - 1] = { ...last, content: String(data.content || ''), isStreaming: false };
             return updated;
           }
-          return [...filtered, { id: crypto.randomUUID(), type: 'assistant', content: String(data.content || ''), timestamp: ts }];
+          return [...filtered, { id: generateId(), type: 'assistant', content: String(data.content || ''), timestamp: ts }];
         });
         break;
       case 'tool_call':
@@ -86,7 +93,7 @@ export function useMaxxieAgent() {
           break;
         }
         setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
-          id: crypto.randomUUID(),
+          id: generateId(),
           type: 'tool_call',
           content: `Using ${String(data.name || 'tool')}...`,
           toolName: String(data.name || ''),
@@ -99,7 +106,7 @@ export function useMaxxieAgent() {
           break;
         }
         setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
-          id: crypto.randomUUID(),
+          id: generateId(),
           type: 'tool_result',
           content: String(data.result || ''),
           toolName: String(data.name || ''),
@@ -108,7 +115,7 @@ export function useMaxxieAgent() {
         break;
       case 'info':
         setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
-          id: crypto.randomUUID(),
+          id: generateId(),
           type: 'info',
           content: String(data.content || ''),
           timestamp: ts,
@@ -130,7 +137,7 @@ export function useMaxxieAgent() {
       case 'error':
         setIsProcessing(false);
         setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
-          id: crypto.randomUUID(),
+          id: generateId(),
           type: 'info',
           content: `Error: ${String(data.content || 'Unknown error')}`,
           timestamp: ts,
@@ -179,7 +186,7 @@ export function useMaxxieAgent() {
     const history = await maxxieApi.getHistory(sessionId);
     const ts = new Date().toISOString();
     const historyMsgs = history.history.map(m => ({
-      id: crypto.randomUUID(),
+      id: generateId(),
       type: m.role as AgentMessage['type'],
       content: m.content,
       file_urls: m.file_urls,
@@ -208,7 +215,7 @@ export function useMaxxieAgent() {
     setSpeedMode(nextMode);
 
     const ts = new Date().toISOString();
-    setMessages(prev => [...prev, { id: crypto.randomUUID(), type: 'user', content: trimmed, file_urls: fileUrls, timestamp: ts }]);
+    setMessages(prev => [...prev, { id: generateId(), type: 'user', content: trimmed, file_urls: fileUrls, timestamp: ts }]);
     setIsProcessing(true);
 
     try {
@@ -260,7 +267,7 @@ export function useMaxxieAgent() {
     } catch (e) {
       setIsProcessing(false);
       setMessages(prev => [...prev.filter(m => m.type !== 'thinking'), {
-        id: crypto.randomUUID(),
+        id: generateId(),
         type: 'info',
         content: `Error: ${(e as Error).message}`,
         timestamp: new Date().toISOString(),

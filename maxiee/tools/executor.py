@@ -230,8 +230,32 @@ def _web_search(args: dict) -> str:
         return "Error: No query provided"
     
     try:
-        from duckduckgo_search import DDGS
-        results = DDGS().text(query, max_results=max_results)
+        ddgs_client = None
+        import_errors = []
+
+        # Support both old and new package names.
+        try:
+            from duckduckgo_search import DDGS as _DDGS  # type: ignore
+            ddgs_client = _DDGS()
+        except Exception as e:
+            import_errors.append(f"duckduckgo_search: {e}")
+
+        if ddgs_client is None:
+            try:
+                from ddgs import DDGS as _DDGS  # type: ignore
+                ddgs_client = _DDGS()
+            except Exception as e:
+                import_errors.append(f"ddgs: {e}")
+
+        if ddgs_client is None:
+            return (
+                "Error: no DuckDuckGo backend installed. "
+                "Install one of: 'pip install duckduckgo-search' or 'pip install ddgs'. "
+                f"Details: {'; '.join(import_errors)}"
+            )
+
+        raw_results = ddgs_client.text(query, max_results=max_results)
+        results = list(raw_results) if raw_results is not None else []
         
         if not results:
             return f"No results found for '{query}'"
@@ -243,8 +267,6 @@ def _web_search(args: dict) -> str:
             output.append(f"   Snippet: {r.get('body', 'No snippet')}\n")
             
         return "\n".join(output)
-    except ImportError:
-        return "Error: duckduckgo-search package is not installed. Please install it using 'pip install duckduckgo-search'."
     except Exception as e:
         return f"Error performing search: {e}"
 

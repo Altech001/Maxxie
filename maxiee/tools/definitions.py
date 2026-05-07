@@ -245,12 +245,32 @@ TOOL_DEFINITIONS = [
 ]
 
 
-def build_tool_docs() -> str:
+def _normalize_allowed_tool_names(allowed_tool_names: list[str] | set[str] | None) -> set[str] | None:
+    if allowed_tool_names is None:
+        return None
+    return {name.strip() for name in allowed_tool_names if isinstance(name, str) and name.strip()}
+
+
+def get_tool_names() -> list[str]:
+    """Return all known tool function names."""
+    names = []
+    for tool in TOOL_DEFINITIONS:
+        fn = tool.get("function", {})
+        name = fn.get("name")
+        if isinstance(name, str) and name:
+            names.append(name)
+    return names
+
+
+def build_tool_docs(allowed_tool_names: list[str] | set[str] | None = None) -> str:
     """Build human-readable tool documentation for the system prompt."""
+    allowed = _normalize_allowed_tool_names(allowed_tool_names)
     docs = []
     for tool in TOOL_DEFINITIONS:
         fn = tool["function"]
         name = fn["name"]
+        if allowed is not None and name not in allowed:
+            continue
         desc = fn["description"]
         params = fn["parameters"].get("properties", {})
         required = fn["parameters"].get("required", [])

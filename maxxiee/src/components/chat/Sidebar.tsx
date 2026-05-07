@@ -24,11 +24,11 @@ import {
   PenLine,
   PersonStandingIcon,
   Pin,
+  Presentation,
   Search,
   Settings,
   ShieldCheck,
   Sun,
-  Terminal,
   type LucideIcon
 } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
@@ -62,6 +62,9 @@ interface SidebarProps {
   onDelete: (id: string | string[]) => void;
   isOpen: boolean;
   onClose?: () => void;
+  loading?: boolean;
+  isCollapsed?: boolean;
+  onToggleCollapse?: (collapsed: boolean) => void;
 }
 
 export default function Sidebar({
@@ -72,8 +75,16 @@ export default function Sidebar({
   onDelete,
   isOpen,
   onClose,
+  loading = false,
+  isCollapsed,
+  onToggleCollapse,
 }: SidebarProps): React.JSX.Element {
-  const [collapsed, setCollapsed] = useState(false);
+  const [internalCollapsed, setInternalCollapsed] = useState(false);
+  const collapsed = isCollapsed !== undefined ? isCollapsed : internalCollapsed;
+  const setCollapsed = (val: boolean) => {
+    if (onToggleCollapse) onToggleCollapse(val);
+    else setInternalCollapsed(val);
+  };
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [artifactsOpen, setArtifactsOpen] = useState(false);
   const navigate = useNavigate();
@@ -210,14 +221,14 @@ export default function Sidebar({
         onClose?.();
       }
     },
-    // {
-    //   icon: Terminal, label: 'Agent Mode', onClick: () => {
-    //     if (location.pathname !== '/agent') {
-    //       navigate('/agent');
-    //     }
-    //     onClose?.();
-    //   }
-    // },
+    {
+      icon: Presentation, label: 'Create Slides', onClick: () => {
+        if (location.pathname !== '/') {
+          navigate('/');
+        }
+        onClose?.();
+      }
+    },
   ];
 
   /* ── COLLAPSED (icon-only) sidebar ── */
@@ -225,7 +236,7 @@ export default function Sidebar({
     return (
       <TooltipProvider delayDuration={150}>
         <aside className="hidden lg:flex flex-col items-center w-[56px] border-r border-sidebar-border bg-background h-full py-3 gap-1 shrink-0">
-          <div className="w-7 h-7 rounded-full  flex items-center justify-center mb-2">
+          <div className="w-7 h-7 rounded-full flex items-center justify-center mb-2">
             <img src='/logo.png' alt="logo" className='w-7 h-7 object-cover rounded-full' />
           </div>
 
@@ -297,12 +308,12 @@ export default function Sidebar({
 
       <aside
         className={`
-        fixed lg:static inset-y-0 left-0 z-50
-        w-[240px] shrink-0 border-r border-sidebar-border
-        flex flex-col h-full bg-background
-        transition-transform duration-200
-        ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-      `}
+          fixed lg:static inset-y-0 left-0 z-50
+          w-[260px] shrink-0 border-r border-sidebar-border
+          flex flex-col h-full bg-background
+          transition-transform duration-200
+          ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+        `}
       >
         {/* Logo + collapse */}
         <div className="px-4 pt-4 pb-2 flex items-center justify-between">
@@ -317,7 +328,6 @@ export default function Sidebar({
             className="hidden lg:flex p-1.5 rounded text-muted-foreground hover:bg-sidebar-accent transition-colors"
             title="Hide sidebar crtl + h"
           >
-            {/* <PanelLeftClose className="w-4 h-4" /> */}
             <img src="/image.png" alt="" className='w-5 h-5 rounded-full dark:invert' />
           </button>
         </div>
@@ -365,7 +375,7 @@ export default function Sidebar({
                     onClick={() => { onSelect(r.session_id); setSearchQuery(''); setSearchResults([]); onClose?.(); }}
                     className="w-full text-left px-3 py-2 rounded hover:bg-sidebar-accent/60 transition-colors"
                   >
-                    <p className="text-[12px] text-foreground truncate">{r.content_preview}</p>
+                    <p className="text-[12px] text-foreground truncate overflow-hidden">{r.content_preview}</p>
                     <p className="text-[10px] text-muted-foreground mt-0.5">
                       {r.role} · {Math.round(r.score * 100)}% match
                     </p>
@@ -393,94 +403,135 @@ export default function Sidebar({
           )}
         </div>
 
+        {/* Conversations list */}
         <ScrollArea className="flex-1 px-2">
           <div className="space-y-0.5 pb-4">
-            {sortedConversations.map((conv) => {
-              const isPinned = pinnedIds.includes(conv.id);
-              const isSelected = selectedIds.has(conv.id);
-              const displayTitle = customTitles[conv.id] || conv.title || 'New Chat';
 
-              return (
+            {/* ── Skeleton loading state ── */}
+            {loading ? (
+              Array.from({ length: 7 }).map((_, i) => (
                 <div
-                  key={conv.id}
-                  onClick={() => {
-                    if (isSelectMode) {
-                      toggleSelect(conv.id);
-                    } else {
-                      if (location.pathname !== '/') {
-                        navigate(`/?session=${conv.id}`);
-                      }
-                      onSelect(conv.id);
-                      onClose?.();
-                    }
-                  }}
-                  className={`
-                  group flex items-center justify-between px-3 py-2 rounded-lg cursor-pointer text-[13px] transition-colors
-                  ${activeId === conv.id && !isSelectMode
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
-                      : 'text-sidebar-foreground hover:bg-sidebar-accent/60'
-                    }
-                  ${isSelected ? 'bg-primary/10 border border-primary/30' : 'border border-transparent'}
-                `}
+                  key={i}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded animate-pulse"
                 >
-                  {isSelectMode && (
-                    <div className={`w-3.5 h-3.5 mr-2 rounded shrink-0 border flex items-center justify-center ${isSelected ? 'bg-primary border-primary text-white' : 'border-muted-foreground/40'}`}>
-                      {isSelected && <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}><path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" /></svg>}
-                    </div>
-                  )}
-
-                  {editingId === conv.id ? (
-                    <input
-                      autoFocus
-                      value={editValue}
-                      onChange={(e) => setEditValue(e.target.value)}
-                      onBlur={() => saveRename(conv.id)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') saveRename(conv.id); if (e.key === 'Escape') setEditingId(null); }}
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex-1 bg-background border border-border rounded px-1.5 py-0.5 text-[12px] outline-none"
-                    />
-                  ) : (
-                    <div className="flex items-center flex-1 min-w-0">
-                      {isPinned && <Pin className="w-3 h-3 text-primary shrink-0 mr-1.5 fill-primary/20" />}
-                      <span className="truncate">{displayTitle}</span>
-                    </div>
-                  )}
-
-                  {!isSelectMode && editingId !== conv.id && (
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <button
-                          onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-sidebar-accent transition-opacity shrink-0 ml-1"
-                        >
-                          <MoreVertical className="w-3.5 h-3.5" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg p-1">
-                        <DropdownMenuItem onClick={(e) => togglePin(conv.id, e)} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
-                          <Pin className="w-4 h-4 text-muted-foreground" /> {isPinned ? 'Unpin' : 'Pin'}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={(e) => startRename(conv.id, displayTitle, e)} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
-                          <Pencil className="w-4 h-4 text-muted-foreground" /> Rename
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={(e) => { e.stopPropagation(); setIsSelectMode(true); toggleSelect(conv.id, e); }} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
-                          <CheckSquare className="w-4 h-4 text-muted-foreground" /> Select
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer text-destructive focus:text-destructive"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDelete(conv.id);
-                          }}
-                        >
-                          <Flame className="w-4 h-4" /> Delete Chat
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
+                  <div
+                    className="h-2.5 bg-muted-foreground/15 rounded-full"
+                    style={{ width: `${45 + (i % 4) * 13}%` }}
+                  />
                 </div>
-              )
-            })}
+              ))
+            ) : (
+
+              /* ── Actual conversations ── */
+              sortedConversations.map((conv) => {
+                const isPinned = pinnedIds.includes(conv.id);
+                const isSelected = selectedIds.has(conv.id);
+                const displayTitle = customTitles[conv.id] || conv.title || 'New Chat';
+
+                return (
+                  <div
+                    key={conv.id}
+                    onClick={() => {
+                      if (isSelectMode) {
+                        toggleSelect(conv.id);
+                      } else {
+                        if (location.pathname !== '/') {
+                          navigate(`/?session=${conv.id}`);
+                        }
+                        onSelect(conv.id);
+                        onClose?.();
+                      }
+                    }}
+                    className={`
+                      group flex items-center gap-2 px-3 py-2 rounded cursor-pointer text-[13px] transition-colors overflow-hidden
+                      ${activeId === conv.id && !isSelectMode
+                        ? 'bg-sidebar-accent text-sidebar-accent-foreground font-medium'
+                        : 'text-sidebar-foreground hover:bg-sidebar-accent/60'
+                      }
+                      ${isSelected ? 'bg-primary/10 border border-primary/30' : 'border border-transparent'}
+                    `}
+                  >
+                    {/* Select checkbox */}
+                    {isSelectMode && (
+                      <div className={`w-3.5 h-3.5 mr-1 rounded shrink-0 border flex items-center justify-center ${isSelected ? 'bg-primary border-primary text-white' : 'border-muted-foreground/40'}`}>
+                        {isSelected && (
+                          <svg className="w-2.5 h-2.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          </svg>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Rename input */}
+                    {editingId === conv.id ? (
+                      <input
+                        autoFocus
+                        value={editValue}
+                        onChange={(e) => setEditValue(e.target.value)}
+                        onBlur={() => saveRename(conv.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveRename(conv.id);
+                          if (e.key === 'Escape') setEditingId(null);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex-1 bg-background border border-border rounded px-1.5 py-0.5 text-[12px] outline-none"
+                      />
+                    ) : (
+                      /* ── Title row — w-0 + flex-1 forces truncation ── */
+                      <div className="flex items-center w-0 flex-1 min-w-0 overflow-hidden">
+                        {isPinned && (
+                          <Pin className="w-3 h-3 text-primary shrink-0 mr-1.5 fill-primary/20" />
+                        )}
+                        <span className="truncate flex-1 text-[13px] leading-snug">
+                          {displayTitle}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Context menu */}
+                    {!isSelectMode && editingId !== conv.id && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-sidebar-accent transition-opacity shrink-0 ml-auto"
+                          >
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44 rounded-xl shadow-lg p-1">
+                          <DropdownMenuItem
+                            onClick={(e) => togglePin(conv.id, e)}
+                            className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer"
+                          >
+                            <Pin className="w-4 h-4 text-muted-foreground" />
+                            {isPinned ? 'Unpin' : 'Pin'}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={(e) => startRename(conv.id, displayTitle, e)}
+                            className="rounded gap-3 py-2 text-[13px] cursor-pointer"
+                          >
+                            <Pencil className="w-4 h-4 text-muted-foreground" /> Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={(e) => { e.stopPropagation(); setIsSelectMode(true); toggleSelect(conv.id, e); }}
+                            className="rounded gap-3 py-2 text-[13px] cursor-pointer"
+                          >
+                            <CheckSquare className="w-4 h-4 text-muted-foreground" /> Select
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer text-destructive focus:text-destructive"
+                            onClick={(e) => { e.stopPropagation(); onDelete(conv.id); }}
+                          >
+                            <Flame className="w-4 h-4" /> Delete Chat
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </ScrollArea>
 
@@ -490,7 +541,7 @@ export default function Sidebar({
             <DropdownMenuTrigger asChild>
               <button className="w-full flex items-center gap-2 text-[13px] text-sidebar-foreground hover:bg-sidebar-accent rounded px-2 py-1.5 transition-colors">
                 <Settings className="w-4 h-4 shrink-0" />
-                <span>Settings </span>
+                <span>Settings</span>
                 <span className="ml-auto text-[10px] font-bold text-primary">Beta Mode</span>
               </button>
             </DropdownMenuTrigger>
@@ -507,12 +558,12 @@ export default function Sidebar({
               </DropdownMenuItem>
               <DropdownMenuItem
                 className="rounded-lg gap-3 py-2.5 text-[13px] cursor-pointer"
-                onClick={(e) => {
-                  e.preventDefault();
-                  toggleDarkMode();
-                }}
+                onClick={(e) => { e.preventDefault(); toggleDarkMode(); }}
               >
-                {isDark ? <Sun className="w-4 h-4 text-muted-foreground" /> : <Moon className="w-4 h-4 text-muted-foreground" />}
+                {isDark
+                  ? <Sun className="w-4 h-4 text-muted-foreground" />
+                  : <Moon className="w-4 h-4 text-muted-foreground" />
+                }
                 {isDark ? 'Light Mode' : 'Dark Mode'}
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -529,11 +580,6 @@ export default function Sidebar({
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
-
-          <div className="flex items-center gap-3 text-[11px] text-muted-foreground px-2">
-            <span>Powered by Maxxie</span>
-            <span className="underline cursor-pointer text-primary">Get the App</span>
-          </div>
         </div>
       </aside>
 

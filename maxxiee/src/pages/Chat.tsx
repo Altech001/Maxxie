@@ -6,14 +6,18 @@ import Sidebar, { type Conversation } from '../components/chat/Sidebar';
 import ChatArea from '../components/chat/ChatArea';
 import { useMaxxieAgent } from '@/hooks/useMaxxieAgent';
 import { useSearchParams } from 'react-router-dom';
+import { useModel } from '@/providers/ModelProvider';
+import { ArtifactProvider } from '@/providers/ArtifactProvider';
+import { ArtifactPanel } from '@/components/chat/artifact';
+import { AnimatePresence } from 'framer-motion';
+import { useArtifact } from '@/hooks/use-artifact';
 
-// Import AgentMessageBubble from Agent page to render tool calls nicely
-// We will just copy the AgentMessageBubble component or if we can't import it,
-// we'll just map AgentMessage to ChatMessage for simple rendering.
-
-export default function Chat() {
+function ChatContent() {
   const { messages, isProcessing, isConnected, session, speedMode, sendMessage, newSession, loadSession, closeSession, switchModel } = useMaxxieAgent();
+  const { activeModelId, setActiveModelId } = useModel();
+  const { artifact } = useArtifact();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -38,12 +42,12 @@ export default function Chat() {
     title: s.title || `Chat (${s.model.split('/').pop()})`,
   }));
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['agent-models'],
-    queryFn: () => maxxieApi.listModels(),
-    staleTime: 60_000,
-  });
-  const models = modelsData?.models || [];
+  // Sync global model selection with session
+  useEffect(() => {
+    if (activeModelId && session && session.model !== activeModelId) {
+      switchModel(activeModelId);
+    }
+  }, [activeModelId, session, switchModel]);
 
   const handleNewChat = () => {
     newSession();
@@ -99,30 +103,45 @@ export default function Chat() {
         onDelete={handleDelete}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={setIsSidebarCollapsed}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
-        <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-border">
-          <button
-            onClick={() => setSidebarOpen(true)}
-            className="p-1.5 rounded-lg hover:bg-muted transition-colors"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
-          <span className="text-sm font-semibold">Maxxie.ai</span>
+      <div className="flex-1 flex min-w-0">
+        <div className="flex-1 flex flex-col min-w-0">
+          <div className="lg:hidden flex items-center gap-3 px-4 py-3 border-b border-border">
+            <button
+              onClick={() => setSidebarOpen(true)}
+              className="p-1.5 rounded-lg hover:bg-muted transition-colors"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <span className="text-sm font-semibold">Maxxie.ai</span>
+          </div>
+
+          <ChatArea
+            messages={mappedMessages}
+            onSend={handleSend}
+            onRegenerate={handleRegenerate}
+            isLoading={isProcessing}
+            speedMode={speedMode}
+            onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+          />
         </div>
 
-        <ChatArea
-          messages={mappedMessages}
-          onSend={handleSend}
-          onRegenerate={handleRegenerate}
-          isLoading={isProcessing}
-          speedMode={speedMode}
-          models={models}
-          activeModel={session?.model}
-          onModelSelect={switchModel}
-        />
+        {/* Artifact side panel */}
+        <AnimatePresence mode="wait">
+          {artifact.isVisible && <ArtifactPanel key="artifact-panel" />}
+        </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+export default function Chat() {
+  return (
+    <ArtifactProvider>
+      <ChatContent />
+    </ArtifactProvider>
   );
 }

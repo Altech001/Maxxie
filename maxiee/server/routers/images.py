@@ -19,12 +19,12 @@ async def generate_image(body: ImageGenRequest, request: Request):
     async def event_generator():
         from server.database import SessionLocal
         from server.manager import manager
-        from server import models
         
         db = SessionLocal()
         config = AgentConfig()
         enhanced = body.prompt
         image_url = ""
+        sid = body.session_id
         
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
@@ -126,36 +126,41 @@ async def generate_image(body: ImageGenRequest, request: Request):
                     b64 = base64.b64encode(img_content).decode('utf-8')
                     image_url = f"data:image/jpeg;base64,{b64}"
                 
-                # Step 4: Save to DB session if provided
-                if body.session_id:
-                    try:
-                        # Load agent to sync state
-                        sid, agent = manager.get_or_create(db, body.session_id)
-                        
-                        # Add user message with reference image
-                        user_msg = {"role": "user", "content": body.prompt}
-                        if body.image_url:
-                            user_msg["file_urls"] = [body.image_url]
-                        agent.messages.append(user_msg)
-                        
-                        # Add assistant message with generated image
-                        assistant_msg = {
-                            "role": "assistant", 
-                            "content": f"Generated image for: {body.prompt}",
-                            "file_urls": [image_url]
-                        }
-                        agent.messages.append(assistant_msg)
-                        
-                        # Persist to DB
-                        manager.save_messages(db, body.session_id, agent)
-                        logger.info(f"Saved generation to session {body.session_id}")
-                    except Exception as db_err:
-                        logger.error(f"Failed to save to DB: {db_err}")
+                # Step 4: Save to DB session history (always create/attach session)
+                try:
+                    sid, agent = manager.get_or_create(db, body.session_id)
+
+                    user_content: str | list[dict] = body.prompt
+                    user_msg = {"role": "user", "content": user_content, "meta": {"kind": "image_prompt"}}
+                    if body.image_url:
+                        user_msg["content"] = [
+                            {"type": "text", "text": body.prompt},
+                            {"type": "image_url", "image_url": {"url": body.image_url}},
+                        ]
+                        user_msg["file_urls"] = [body.image_url]
+                    agent.messages.append(user_msg)
+
+                    assistant_msg = {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "text", "text": f"Generated image for: {body.prompt}"},
+                            {"type": "image_url", "image_url": {"url": image_url}},
+                        ],
+                        "file_urls": [image_url],
+                        "meta": {"kind": "image_generation"},
+                    }
+                    agent.messages.append(assistant_msg)
+
+                    manager.save_messages(db, sid, agent)
+                    logger.info(f"Saved generation to session {sid}")
+                except Exception as db_err:
+                    logger.error(f"Failed to save image generation to DB: {db_err}")
 
                 # Final Stage: Done
                 yield json.dumps({
                     "event": "done",
                     "data": {
+                        "session_id": sid,
                         "image_url": image_url,
                         "enhanced_prompt": enhanced,
                         "progress": 100
@@ -169,5 +174,4 @@ async def generate_image(body: ImageGenRequest, request: Request):
             db.close()
 
     return StreamingResponse(event_generator(), media_type="application/x-ndjson")
-
 

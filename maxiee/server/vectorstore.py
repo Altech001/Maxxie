@@ -85,7 +85,13 @@ class VectorStore:
             .all()
         )
 
-        to_index = [m for m in db_msgs if m.id not in indexed_ids and m.role in ("user", "assistant")]
+        to_index = [
+            m
+            for m in db_msgs
+            if m.id not in indexed_ids
+            and m.role in ("user", "assistant")
+            and self._is_indexable_message(m)
+        ]
         if not to_index:
             return
 
@@ -105,6 +111,27 @@ class VectorStore:
 
         db.commit()
         logger.info(f"Indexed {len(to_index)} messages for session {session_id}")
+
+    def _is_indexable_message(self, msg) -> bool:
+        content = (msg.content or "").strip()
+        if not content:
+            return False
+        if content.startswith("Tool results:"):
+            return False
+        if content == "[Tool call executed]":
+            return False
+        if "<tool_call>" in content.lower():
+            return False
+
+        if msg.meta:
+            try:
+                meta_val = json.loads(msg.meta)
+                if isinstance(meta_val, dict) and meta_val.get("internal"):
+                    return False
+            except Exception:
+                pass
+
+        return True
 
     # ── Search ───────────────────────────────────────────────────────────
 

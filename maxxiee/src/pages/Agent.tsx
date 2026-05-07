@@ -13,6 +13,7 @@ import { useMaxxieAgent, type AgentMessage } from '@/hooks/useMaxxieAgent';
 import Sidebar, { type Conversation } from '@/components/chat/Sidebar';
 import ChatInput from '@/components/chat/ChatInput';
 import ChatArea from '@/components/chat/ChatArea';
+import { useModel, ModelIcon } from '@/providers/ModelProvider';
 
 // ─── Tool icons ─────────────────────────────────────────────────────────────
 
@@ -228,6 +229,7 @@ function AgentMessageBubble({ msg }: { msg: AgentMessage }) {
 
 export default function Agent() {
   const { messages, isConnected, isProcessing, session, tokens, speedMode, sendMessage, clearChat, switchModel, newSession, loadSession, closeSession } = useMaxxieAgent();
+  const { models, activeModelId, setActiveModelId } = useModel();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -244,13 +246,12 @@ export default function Agent() {
     title: s.title || `Agent (${s.model.split('/').pop()})`,
   }));
 
-  const { data: modelsData } = useQuery({
-    queryKey: ['agent-models'],
-    queryFn: () => maxxieApi.listModels(),
-    staleTime: 60_000,
-  });
-
-  const models = modelsData?.models || [];
+  // Sync global model selection with session
+  useEffect(() => {
+    if (activeModelId && session && session.model !== activeModelId) {
+      switchModel(activeModelId);
+    }
+  }, [activeModelId, session, switchModel]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -302,7 +303,7 @@ export default function Agent() {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button className="ml-auto flex items-center gap-1.5 text-xs font-medium text-foreground border border-border rounded-lg px-2.5 py-1.5 hover:bg-muted transition-colors">
-                <Cpu className="w-3 h-3 text-muted-foreground" />
+                <ModelIcon name={session?.model?.split('/').pop() || ''} />
                 {session?.model?.split('/').pop() || 'Select model'}
                 <ChevronDown className="w-3 h-3 text-muted-foreground" />
               </button>
@@ -311,11 +312,14 @@ export default function Agent() {
               <DropdownMenuLabel className="text-[11px] text-muted-foreground px-3 py-1.5">Switch model</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {models.map((m) => (
-                <DropdownMenuItem key={m.id} onClick={() => switchModel(m.id)}
-                  className={`rounded-lg px-3 py-2 text-[12px] cursor-pointer ${session?.model === m.id ? 'bg-muted font-medium' : ''}`}>
-                  <div className="flex flex-col gap-0.5 w-full">
-                    <span className="font-medium">{m.name}</span>
-                    <span className="text-[10px] text-muted-foreground">{m.provider} · {m.category}</span>
+                <DropdownMenuItem key={m.id} onClick={() => setActiveModelId(m.id)}
+                  className={`rounded-lg px-3 py-2 text-[12px] cursor-pointer ${activeModelId === m.id ? 'bg-muted font-medium' : ''}`}>
+                  <div className="flex items-center gap-3 w-full">
+                    <ModelIcon name={m.name} />
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-medium">{m.name}</span>
+                      <span className="text-[10px] text-muted-foreground">{m.provider} · {m.category}</span>
+                    </div>
                   </div>
                 </DropdownMenuItem>
               ))}
@@ -344,9 +348,6 @@ export default function Agent() {
             isLoading={isProcessing}
             renderMessage={(msg) => <AgentMessageBubble key={msg.id} msg={msg} />}
             speedMode={speedMode}
-            models={models}
-            activeModel={session?.model}
-            onModelSelect={switchModel}
           />
 
           {/* Right sidebar: Sandbox + Artifacts (desktop only) */}

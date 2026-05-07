@@ -1,11 +1,12 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
+import { useArtifact } from '@/hooks/use-artifact';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
   Copy, Download, Globe, FileText, RefreshCw, Sparkles,
   ChevronDown, ChevronRight, Folder, FolderOpen, Terminal,
   Brain, File as FileIcon, Wrench, CheckCircle2,
-  Info, type LucideIcon,
+  Info, Maximize2, type LucideIcon,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -17,16 +18,7 @@ import {
   DropdownMenuLabel, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 
-// ─── Model icon helper ──────────────────────────────────────────────────────
-
-function ModelIcon({ name }: { name: string }) {
-  if (name?.toLowerCase().includes('llama')) return <span className="text-[10px] font-bold text-purple-500">🦙</span>;
-  if (name?.toLowerCase().includes('mistral')) return <span className="text-[10px] font-bold text-blue-500">M</span>;
-  if (name?.toLowerCase().includes('deepseek')) return <span className="text-[10px] font-bold text-emerald-500">DS</span>;
-  if (name?.toLowerCase().includes('gemma')) return <span className="text-[10px] font-bold text-blue-400">G</span>;
-  if (name?.toLowerCase().includes('qwen')) return <span className="text-[10px] font-bold text-violet-500">Q</span>;
-  return <span className="text-[10px] font-bold text-muted-foreground">AI</span>;
-}
+import { useModel, ModelIcon } from '@/providers/ModelProvider';
 
 // ─── Tool call icons ────────────────────────────────────────────────────────
 
@@ -224,8 +216,8 @@ function FilePreview({ url }: { url: string }) {
 // ─── Content Parser ─────────────────────────────────────────────────────────
 
 function parseMessageContent(content: string) {
-  const parts: { type: string; content: string; title?: string; itemsStr?: string }[] = [];
-  const tokenRegex = /(<(think|thought)>([\s\S]*?)<\/\2>)|(^Directory:\s+(\S+)((?:\s*(?:📁|📄)\s+.*?(?:\(\d+\s+items\)|\([\d.]+\s+[A-Z]+\)))+))|(^Exit code:\s+\d+[\s\S]*?(?=\n\n|$))/gm;
+  const parts: { type: string; content: string; title?: string; itemsStr?: string; parsedJson?: any }[] = [];
+  const tokenRegex = /(<(think|thought)>([\s\S]*?)<\/\2>)|(<tool_call>\s*([\s\S]*?)(?:<\/tool_call>|$))|(<tool_result>\s*([\s\S]*?)(?:<\/tool_result>|$))|(^Directory:\s+(\S+)((?:\s*(?:📁|📄)\s+.*?(?:\(\d+\s+items\)|\([\d.]+\s+[A-Z]+\)))+))|(^Exit code:\s+\d+[\s\S]*?(?=\n\n|$))/gm;
 
   let lastIndex = 0;
   let match;
@@ -237,9 +229,21 @@ function parseMessageContent(content: string) {
     if (match[1]) {
       parts.push({ type: 'thought', content: match[3], title: 'Thinking Process' });
     } else if (match[4]) {
-      parts.push({ type: 'directory', title: match[5], itemsStr: match[6], content: match[0] });
-    } else if (match[7]) {
-      parts.push({ type: 'execution', content: match[7].trim(), title: 'Execution Log' });
+      let parsedJson = null;
+      let toolName = 'tool';
+      try {
+        parsedJson = JSON.parse(match[5].trim());
+        toolName = parsedJson.name || 'tool';
+      } catch (e) {
+        // Handle partial/streaming JSON
+      }
+      parts.push({ type: 'tool_call', content: match[5], title: toolName, parsedJson });
+    } else if (match[6]) {
+       parts.push({ type: 'tool_result', content: match[7].trim() });
+    } else if (match[8]) {
+      parts.push({ type: 'directory', title: match[9], itemsStr: match[10], content: match[0] });
+    } else if (match[11]) {
+      parts.push({ type: 'execution', content: match[11].trim(), title: 'Execution Log' });
     }
     lastIndex = match.index + match[0].length;
   }
@@ -270,6 +274,22 @@ function extractReferences(content: string): string[] {
 // ─── Markdown Renderer ──────────────────────────────────────────────────────
 
 function MarkdownContent({ content }: { content: string }) {
+  let artifactCtx: ReturnType<typeof useArtifact> | null = null;
+  try { artifactCtx = useArtifact(); } catch { /* ArtifactProvider may not be present */ }
+
+  const openInCanvas = useCallback((code: string, lang: string) => {
+    if (!artifactCtx) return;
+    artifactCtx.setArtifact({
+      documentId: `code-${Date.now()}`,
+      title: `${lang.charAt(0).toUpperCase() + lang.slice(1)} Code`,
+      kind: 'code',
+      content: code,
+      isVisible: true,
+      status: 'idle',
+      boundingBox: { top: 0, left: 0, width: 0, height: 0 },
+    });
+  }, [artifactCtx]);
+
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
@@ -278,16 +298,24 @@ function MarkdownContent({ content }: { content: string }) {
         code: ({ inline, className, children, ...props }: any) => {
           const match = /language-(\w+)/.exec(className || '');
           if (!inline && match) {
+            const codeStr = String(children).replace(/\n$/, '');
             return (
               <div className="my-3 group/code">
                 <div className="flex items-center justify-between bg-zinc-900 dark:bg-zinc-800 rounded-t-lg px-4 py-2">
                   <span className="text-[11px] font-medium text-zinc-400">{match[1]}</span>
-                  <Button size="icon" variant="ghost" className="h-6 w-6 text-zinc-500 hover:text-zinc-300" onClick={() => {
-                    navigator.clipboard.writeText(String(children).replace(/\n$/, ''));
-                    toast.success('Code copied');
-                  }}>
-                    <Copy className="h-3 w-3" />
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    {artifactCtx && (
+                      <Button size="icon" variant="ghost" className="h-6 w-6 text-zinc-500 hover:text-zinc-300" title="Open in Canvas" onClick={() => openInCanvas(codeStr, match[1])}>
+                        <Maximize2 className="h-3 w-3" />
+                      </Button>
+                    )}
+                    <Button size="icon" variant="ghost" className="h-6 w-6 text-zinc-500 hover:text-zinc-300" onClick={() => {
+                      navigator.clipboard.writeText(codeStr);
+                      toast.success('Code copied');
+                    }}>
+                      <Copy className="h-3 w-3" />
+                    </Button>
+                  </div>
                 </div>
                 <pre className="bg-zinc-950 dark:bg-zinc-900 rounded-b-lg p-4 overflow-x-auto text-[13px] leading-relaxed">
                   <code className={`${className} text-zinc-100`} {...props}>{children}</code>
@@ -358,17 +386,15 @@ export interface ChatMessage {
 interface MessageBubbleProps {
   message: ChatMessage;
   onRegenerate?: () => void;
-  models?: AgentModel[];
-  activeModel?: string;
-  onModelSelect?: (modelId: string) => void;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export default function MessageBubble({ message, onRegenerate, models = [], activeModel, onModelSelect }: MessageBubbleProps) {
+export default function MessageBubble({ message, onRegenerate }: MessageBubbleProps) {
+  const { models, activeModelId, setActiveModelId } = useModel();
   const isUser = message.role === 'user';
   const agentType = message._agentType || message.role;
-  const modelName = models.find(m => m.id === activeModel)?.name || '';
+  const modelName = models.find(m => m.id === activeModelId)?.name || '';
   const references = message._agentType === 'assistant' ? extractReferences(message.content) : [];
 
   const handleCopy = () => {
@@ -492,6 +518,18 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
             );
           } else if (part.type === 'directory') {
             return <DirectoryPreview key={index} path={part.title!} itemsStr={part.itemsStr!} />;
+          } else if (part.type === 'tool_call') {
+            return (
+              <div key={index} className="my-1 w-full max-w-sm">
+                <ToolCallBubble name={part.title || 'tool'} args={part.parsedJson ? part.parsedJson.arguments : undefined} />
+              </div>
+            );
+          } else if (part.type === 'tool_result') {
+            return (
+              <div key={index} className="my-1 w-full max-w-sm">
+                <ToolResultBubble name="Result" result={part.content} />
+              </div>
+            );
           }
           return null;
         })}
@@ -544,7 +582,7 @@ export default function MessageBubble({ message, onRegenerate, models = [], acti
                 <DropdownMenuSeparator />
                 {models.map((m) => (
                   <DropdownMenuItem key={m.id} onClick={() => {
-                    onModelSelect?.(m.id);
+                    setActiveModelId(m.id);
                     onRegenerate?.();
                   }} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
                     <span className="w-4 h-4 flex items-center justify-center shrink-0">

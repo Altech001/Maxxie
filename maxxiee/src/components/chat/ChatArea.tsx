@@ -1,8 +1,11 @@
-import React, { useRef, useEffect, useMemo, useState } from 'react';
-import { ShieldCheck, PanelRightClose, PanelRightOpen, Brain, Wrench } from 'lucide-react';
-import MessageBubble, { type ChatMessage } from './MessageBubble';
-import ChatInput from './ChatInput';
 import { type AgentModel } from '@/api/maxxieAgent';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useModel } from '@/providers/ModelProvider';
+import { Brain, Check, ChevronDown, PanelLeft, PanelRightClose, PanelRightOpen, Wrench } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import ChatInput from './ChatInput';
+import MessageBubble from './MessageBubble';
 
 interface ChatAreaProps {
   messages: any[];
@@ -14,11 +17,19 @@ interface ChatAreaProps {
   activeModel?: string;
   onModelSelect?: (modelId: string) => void;
   speedMode?: 'fast' | 'reasoning';
+  onToggleSidebar?: () => void;
 }
 
-export default function ChatArea({ messages, onSend, onRegenerate, isLoading, renderMessage, models, activeModel, onModelSelect, speedMode = 'fast' }: ChatAreaProps) {
+export default function ChatArea({ messages, onSend, onRegenerate, isLoading, renderMessage, models: propModels, activeModel: propActiveModel, onModelSelect: propOnModelSelect, speedMode = 'fast', onToggleSidebar }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [showActivityPanel, setShowActivityPanel] = useState(true);
+
+  const { models: ctxModels, activeModelId: ctxActiveModelId, setActiveModelId: ctxSetActiveModelId } = useModel();
+
+  const finalModels = propModels || ctxModels || [];
+  const finalActiveModelId = propActiveModel || ctxActiveModelId;
+  const finalOnModelSelect = propOnModelSelect || ctxSetActiveModelId;
+  const activeModelData = finalModels.find(m => m.id === finalActiveModelId) || finalModels[0];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -37,20 +48,90 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden">
-      {!isEmpty && (
-        <div className="flex items-center justify-center gap-2 py-2.5 bg-card shrink-0 border-b border-border/60">
-          <ShieldCheck className="w-3.5 h-3.5 text-muted-foreground" />
-          <span className="text-xs text-muted-foreground">Zero data retention for this chat.</span>
+
+      <div className="flex items-center justify-between px-4 py-2 shrink-0 bg-background/50 backdrop-blur-sm sticky top-0 z-10">
+        <div className="flex items-center gap-2">
+          {onToggleSidebar && (
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    onClick={onToggleSidebar}
+                    className="p-1.5 rounded-lg hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
+                  >
+                    <PanelLeft className="w-4 h-4" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" align="start">
+                  Toggle Sidebar
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
+          )}
+
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button
+                data-testid="model-selector"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-semibold group"
+              >
+                {activeModelData ? (
+                  <>
+                    <span className="text-muted-foreground group-hover:text-foreground transition-colors">{activeModelData.name}</span>
+                  </>
+                ) : (
+                  <span>Select Model</span>
+                )}
+                <ChevronDown className="w-3.5 h-3.5 text-muted-foreground/60 group-hover:text-muted-foreground ml-0.5 transition-colors" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" sideOffset={8} className="w-[260px] rounded shadow-2xl border-border/60 bg-background/98 backdrop-blur-xl p-1.5">
+              <div className="max-h-[400px] overflow-y-auto custom-scrollbar space-y-0.5">
+                {finalModels.map((model) => (
+                  <DropdownMenuItem
+                    key={model.id}
+                    onClick={() => finalOnModelSelect(model.id)}
+                    className={`rounded px-2.5 py-2.5 cursor-pointer flex items-center justify-between group transition-all duration-200 ${finalActiveModelId === model.id ? 'bg-primary/10 text-primary' : 'hover:bg-muted'}`}
+                  >
+                    <div className="flex items-center gap-3 overflow-hidden">
+
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs font-bold truncate leading-tight">{model.name}</span>
+                        <span className="text-[10px] text-muted-foreground/70 truncate">Powered by {model.name.split(' ')[0]}</span>
+                      </div>
+                    </div>
+                    {finalActiveModelId === model.id && (
+                      <div className="flex items-center justify-center w-5 h-5 rounded-full bg-primary/20">
+                        <Check className="w-3 h-3 text-primary" />
+                      </div>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-      )}
+
+        {/* Activity Panel Toggle (Mobile/Small Desktop) */}
+        {canShowPanel && (
+          <div className="xl:hidden">
+            <button
+              onClick={() => setShowActivityPanel(!showActivityPanel)}
+              className={`p-1.5 rounded-lg transition-colors ${showActivityPanel ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted'}`}
+            >
+              <Brain className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
 
       {isEmpty ? (
         <div className="flex-1 flex flex-col items-center justify-center px-4">
-          <div className="w-full max-w-4xl text-center mb-6">
+          <div className="w-full max-w-3xl text-center mb-6">
             <h2 className="text-[22px] font-bold text-foreground flex items-center justify-center gap-2"> </h2>
           </div>
-          <div className="w-full max-w-xl">
-            <ChatInput onSend={onSend} isLoading={isLoading} emptyState models={models} activeModel={activeModel} onModelSelect={onModelSelect} />
+          <div className="w-full max-w-3xl">
+            <ChatInput onSend={onSend} isLoading={isLoading} emptyState />
           </div>
         </div>
       ) : (
@@ -64,9 +145,6 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
                       key={i}
                       message={msg}
                       onRegenerate={msg.role === 'assistant' ? () => onRegenerate?.(i) : undefined}
-                      models={models}
-                      activeModel={activeModel}
-                      onModelSelect={onModelSelect}
                     />
                   )
                 )}
@@ -129,9 +207,7 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
                     {!hasActivity && (
                       <div className="rounded-md border border-border/70 bg-background/70 px-2.5 py-2 text-[11px] opacity-80">
                         <div className="text-muted-foreground">
-                          {speedMode === 'fast'
-                            ? 'Fast mode: internal steps are hidden.'
-                            : 'No activity yet.'}
+                          No activity yet.
                         </div>
                       </div>
                     )}
@@ -141,7 +217,7 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
             )}
           </div>
 
-          <ChatInput onSend={onSend} isLoading={isLoading} models={models} activeModel={activeModel} onModelSelect={onModelSelect} />
+          <ChatInput onSend={onSend} isLoading={isLoading} />
         </>
       )}
     </div>

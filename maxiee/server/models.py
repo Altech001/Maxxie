@@ -14,6 +14,8 @@ class Session(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    artifacts = Column(Text, default="[]")
+
     # Token tracking (aggregate)
     input_tokens = Column(Integer, default=0)
     output_tokens = Column(Integer, default=0)
@@ -71,4 +73,5 @@ class StoredFile(Base):
     id = Column(Integer, primary_key=True, index=True)
     filename = Column(String, index=True, nullable=False, unique=True)
     cloudinary_url = Column(String, nullable=False)
+    data = Column(LargeBinary, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

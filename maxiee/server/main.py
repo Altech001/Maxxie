@@ -21,6 +21,24 @@ with engine.begin() as conn:
     session_cols = {col["name"] for col in inspector.get_columns("sessions")}
     if "title" not in session_cols:
         conn.execute(text("ALTER TABLE sessions ADD COLUMN title VARCHAR"))
+    if "artifacts" not in session_cols:
+        conn.execute(text("ALTER TABLE sessions ADD COLUMN artifacts TEXT DEFAULT '[]'"))
+
+    try:
+        message_cols = {col["name"] for col in inspector.get_columns("messages")}
+        if "tokens" not in message_cols:
+            conn.execute(text("ALTER TABLE messages ADD COLUMN tokens INTEGER DEFAULT 0"))
+        if "meta" not in message_cols:
+            conn.execute(text("ALTER TABLE messages ADD COLUMN meta TEXT"))
+    except Exception:
+        pass
+        
+    try:
+        stored_files_cols = {col["name"] for col in inspector.get_columns("stored_files")}
+        if "data" not in stored_files_cols:
+            conn.execute(text("ALTER TABLE stored_files ADD COLUMN data BLOB"))
+    except Exception:
+        pass
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -39,31 +57,24 @@ api_router = APIRouter(prefix="/api/v1")
 
 @app.get("/blob/maxxie/{filename}")
 async def get_stored_blob(filename: str):
+    from fastapi.responses import Response, JSONResponse
+    import mimetypes
     from server.database import SessionLocal
     from server.models import StoredFile
-    from fastapi.responses import JSONResponse, StreamingResponse
-    import httpx
-    import mimetypes
-
+    
     db = SessionLocal()
     try:
         file_record = db.query(StoredFile).filter(StoredFile.filename == filename).first()
-        if not file_record:
+        if not file_record or not file_record.data:
             return JSONResponse(status_code=404, content={"error": "File not found in storage."})
-        cloudinary_url = file_record.cloudinary_url
+        file_data = file_record.data
     finally:
         db.close()
-
-    async def fetch_blob():
-        async with httpx.AsyncClient() as client:
-            async with client.stream("GET", cloudinary_url) as response:
-                async for chunk in response.aiter_bytes():
-                    yield chunk
-
+        
     mime, _ = mimetypes.guess_type(filename)
     mime = mime or "application/octet-stream"
-
-    return StreamingResponse(fetch_blob(), media_type=mime)
+    
+    return Response(content=file_data, media_type=mime)
 
 @api_router.get("/health")
 async def health():

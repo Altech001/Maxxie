@@ -9,6 +9,7 @@ import Chat from '@/pages/Chat';
 import ChatImageGenerate from "./components/chat/ChatImageGenerate";
 import Agent from '@/pages/Agent';
 import Profile from '@/pages/Profile';
+import { ModelProvider } from '@/providers/ModelProvider';
 // Add page imports here
 
 const AuthenticatedApp = () => {
@@ -47,16 +48,22 @@ const AuthenticatedApp = () => {
 };
 
 
+import { TooltipProvider } from "@/components/ui/tooltip"
+
 function App() {
 
   return (
     <AuthProvider>
-      <QueryClientProvider client={queryClientInstance}>
-        <Router>
-          <AuthenticatedApp />
-        </Router>
-        <Toaster />
-      </QueryClientProvider>
+      <TooltipProvider>
+        <QueryClientProvider client={queryClientInstance}>
+          <ModelProvider>
+            <Router>
+              <AuthenticatedApp />
+            </Router>
+          </ModelProvider>
+          <Toaster />
+        </QueryClientProvider>
+      </TooltipProvider>
     </AuthProvider>
   )
 }

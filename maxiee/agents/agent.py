@@ -61,6 +61,23 @@ class MaxxieAgent:
         )
         self.messages.append({"role": "system", "content": self._system_prompt})
 
+    def set_system_prompt(self, prompt: str):
+        """Update the active system prompt for the current session."""
+        self._system_prompt = prompt
+        if self.messages and self.messages[0].get("role") == "system":
+            self.messages[0]["content"] = prompt
+        else:
+            self.messages.insert(0, {"role": "system", "content": prompt})
+
+    def configure_tools(self, allowed_tool_names: list[str] | set[str] | None = None):
+        """Rebuild system prompt with the tools allowed for this turn."""
+        prompt = build_system_prompt(
+            self.config.workspace,
+            self.config.sandbox_dir,
+            allowed_tool_names=allowed_tool_names,
+        )
+        self.set_system_prompt(prompt)
+
     def reset(self):
         """Clear conversation and reset token tracker."""
         self.messages = [{"role": "system", "content": self._system_prompt}]
@@ -98,8 +115,17 @@ class MaxxieAgent:
                     messages=self.messages,
                     temperature=self.config.temperature,
                     max_tokens=self.config.max_tokens,
-                    stream=False,
+                    stream=True,
                 )
+                
+                content = ""
+                for chunk in response:
+                    delta = chunk.choices[0].delta.content or ""
+                    if delta:
+                        content += delta
+                        # We can't easily yield from here without making run() a generator
+                        # For now, we'll keep run() as is but it's better to refactor the whole loop
+                
             except Exception as e:
                 error_msg = str(e)
                 if "401" in error_msg or "Unauthorized" in error_msg:
@@ -110,7 +136,6 @@ class MaxxieAgent:
                     continue
                 return f"{C.RED}API Error: {error_msg}{C.RESET}"
 
-            content = response.choices[0].message.content or ""
             output_tokens = self.tracker.count_text(content)
             self.tracker.record_call(input_tokens, output_tokens)
 

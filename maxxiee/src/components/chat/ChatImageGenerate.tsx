@@ -2,7 +2,6 @@ import React, { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import {
     Image as ImageIcon, ArrowUp, X, Menu, Images,
     Download, Trash2, RefreshCw, Sparkles, Loader2, Check,
-    LoaderPinwheel,
     Bot,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -11,6 +10,8 @@ import { maxxieApi } from '@/api/maxxieAgent';
 import Sidebar, { type Conversation } from './Sidebar';
 import { toast } from 'sonner';
 import { useListImages } from '@/hooks/listimages';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 
 interface GeneratedImage {
     id: string;
@@ -21,6 +22,35 @@ interface GeneratedImage {
     progress: number;
     stage?: string;
     error?: string;
+}
+
+function ImageWithSkeleton({ src, alt }: { src: string; alt: string }) {
+    const [loaded, setLoaded] = useState(false);
+    return (
+        <div className="relative w-full h-full min-h-[inherit]">
+            {!loaded && (
+                <div className="absolute inset-0 z-10">
+                    <Skeleton className="w-full h-full" />
+                </div>
+            )}
+            <img
+                src={src}
+                alt={alt}
+                onLoad={() => setLoaded(true)}
+                className={cn(
+                    "w-full h-auto transition-all duration-700",
+                    loaded ? "opacity-100 blur-0 scale-100" : "opacity-0 blur-xl scale-105"
+                )}
+            />
+        </div>
+    );
+}
+
+function generateId() {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+        return crypto.randomUUID();
+    }
+    return Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
 }
 
 export default function ChatImageGenerate() {
@@ -87,41 +117,42 @@ export default function ChatImageGenerate() {
         }
     }, [images]);
 
-    // Load history when session changes
+    // Fetch history with React Query for better caching
+    const { data: historyData, isLoading: historyLoading } = useQuery({
+        queryKey: ['chat-history', currentSessionId],
+        queryFn: () => maxxieApi.getHistory(currentSessionId!),
+        enabled: !!currentSessionId,
+        staleTime: 5 * 60 * 1000, // Cache for 5 minutes
+    });
+
+    // Sync history to local images state
     useEffect(() => {
-        if (currentSessionId) {
-            maxxieApi.getHistory(currentSessionId).then(res => {
-                const historyImages: GeneratedImage[] = [];
-                // Pairs of User (prompt) -> Assistant (image)
-                for (let i = 0; i < res.history.length; i++) {
-                    const msg = res.history[i];
-                    const next = res.history[i + 1];
-                    if (msg.role === 'user' && next?.role === 'assistant') {
-                        historyImages.push({
-                            id: `hist-${i}`,
-                            url: next.file_urls?.[0] || '',
-                            prompt: next.content.replace('Generated image for: ', ''),
-                            originalPrompt: msg.content,
-                            status: 'done',
-                            progress: 100,
-                            // If user had a reference image
-                            stage: msg.file_urls?.[0] ? 'Referenced Image' : undefined
-                        });
-                        i++; // consume next
-                    }
+        if (historyData?.history) {
+            const historyImages: GeneratedImage[] = [];
+            for (let i = 0; i < historyData.history.length; i++) {
+                const msg = historyData.history[i];
+                const next = historyData.history[i + 1];
+                if (msg.role === 'user' && next?.role === 'assistant') {
+                    historyImages.push({
+                        id: `hist-${i}`,
+                        url: next.file_urls?.[0] || '',
+                        prompt: next.content.replace('Generated image for: ', ''),
+                        originalPrompt: msg.content,
+                        status: 'done',
+                        progress: 100,
+                        stage: msg.file_urls?.[0] ? 'Referenced Image' : undefined
+                    });
+                    i++;
                 }
-                setImages(historyImages);
-            }).catch(err => {
-                console.error('Failed to load history:', err);
-                setImages([]);
-            });
-        } else {
+            }
+            setImages(historyImages);
+        } else if (!currentSessionId) {
             setImages([]);
         }
-    }, [currentSessionId]);
+    }, [historyData, currentSessionId]);
 
     const generateImage = async (prompt: string) => {
-        const id = crypto.randomUUID();
+        const id = generateId();
         const newImg: GeneratedImage = {
             id,
             url: '',
@@ -208,6 +239,7 @@ export default function ChatImageGenerate() {
                                 } : img
                             ));
                             queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
+                            queryClient.invalidateQueries({ queryKey: ['chat-history', currentSessionId] });
                             toast.success('Image generated successfully');
                         } else if (event === 'error') {
                             throw new Error(data.error);
@@ -303,7 +335,7 @@ export default function ChatImageGenerate() {
                                 {/* Foreground Text (Centered over everything) */}
                                 <div className="relative z-20 text-center px-4 pointer-events-none pb-12">
                                     <h1 className="text-4xl sm:text-5xl font-bold text-foreground tracking-tight mb-4 drop-shadow-xl shadow-black/50">
-                                        Image Studio
+                                        Maxxie Studio
                                     </h1>
                                     <p className="text-sm sm:text-base text-foreground/80 max-w-lg mx-auto drop-shadow-md shadow-black font-medium">
                                         Describe the image you want and Maxxie will generate it using AI. Let your creativity flow!
@@ -361,21 +393,22 @@ export default function ChatImageGenerate() {
                                         <div className="flex items-start gap-2">
                                             <div className="flex-1 min-w-0">
                                                 {img.status === 'generating' && (
-                                                    <div className="rounded-xl max-w-[400px] border border-border/20 overflow-hidden bg-sidebar-primary-foreground dark:bg-sidebar-primary/20">
-                                                        <div className="aspect-square flex flex-col items-center justify-center gap-4 bg-muted/30">
-                                                            <div className="relative">
-                                                                <LoaderPinwheel className="w-8 h-8 text-violet-500 dark:text-primary animate-spin" />
-                                                            </div>
-                                                            <div className="text-center space-y-2">
-                                                                <p className="text-sm font-medium text-foreground">{img.stage || 'Generating image...'}</p>
-                                                                <div className="w-48 h-1.5 bg-muted rounded-full overflow-hidden">
+                                                    <div className="rounded-xl max-w-[400px] border border-border/20 overflow-hidden bg-muted/20 relative">
+                                                        <Skeleton className="aspect-square w-full h-full absolute inset-0 opacity-50" />
+                                                        <div className="aspect-square flex flex-col items-center justify-center gap-4 relative z-10">
+                                                            <div className="text-center space-y-3 px-6">
+                                                                <div className="flex justify-center">
+                                                                    <Sparkles className="w-6 h-6 text-primary animate-pulse" />
+                                                                </div>
+                                                                <p className="text-sm font-medium text-foreground/80">{img.stage || 'Preparing your creation...'}</p>
+                                                                <div className="w-48 h-1.5 bg-muted rounded-full overflow-hidden mx-auto shadow-inner">
                                                                     <div
-                                                                        className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
+                                                                        className="h-full bg-primary rounded-full transition-all duration-700 ease-out shadow-[0_0_8px_rgba(var(--primary),0.5)]"
                                                                         style={{ width: `${img.progress}%` }}
                                                                     />
                                                                 </div>
                                                                 <div className="flex items-center justify-center gap-2">
-                                                                    <span className="text-[11px] text-muted-foreground">{Math.round(img.progress)}%</span>
+                                                                    <span className="text-[11px] text-muted-foreground font-mono">{Math.round(img.progress)}%</span>
                                                                     <span className="text-[10px] text-muted-foreground/40">•</span>
                                                                     <span className="text-[11px] text-muted-foreground italic">Maxxie Studio</span>
                                                                 </div>
@@ -385,13 +418,13 @@ export default function ChatImageGenerate() {
                                                 )}
 
                                                 {img.status === 'error' && (
-                                                    <div className="border border-destructive/30 bg-destructive/5 p-6 flex flex-col items-center gap-3 max-w-md">
+                                                    <div className="border border-destructive/30 bg-destructive/5 p-6 flex flex-col items-center gap-3 max-w-md rounded-xl">
                                                         <img src="/error.png" alt="error" className="w-10 h-10 dark:invert" />
-                                                        <p className="text-sm text-destructive font-medium">No Model / Network</p>
-                                                        <p className="text-xs text-muted-foreground">{img.error}</p>
+                                                        <p className="text-sm text-destructive font-medium">Generation Failed</p>
+                                                        <p className="text-xs text-muted-foreground text-center">{img.error}</p>
                                                         <button
                                                             onClick={() => handleRegenerate(img)}
-                                                            className="flex items-center gap-2 px-4 py-2 rounded bg-foreground text-background text-xs font-medium hover:opacity-90 transition-opacity"
+                                                            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-foreground text-background text-xs font-medium hover:opacity-90 transition-opacity"
                                                         >
                                                             <RefreshCw className="w-3.5 h-3.5" /> Retry
                                                         </button>
@@ -400,28 +433,28 @@ export default function ChatImageGenerate() {
 
                                                 {img.status === 'done' && (
                                                     <div className="space-y-2">
-                                                        <div className="relative group rounded-xl overflow-hidden border border-border shadow-sm max-w-md">
-                                                            <img src={img.url} alt="Generated" className="w-full h-auto" loading="lazy" />
+                                                        <div className="relative group rounded-xl overflow-hidden border border-border shadow-sm max-w-md bg-muted/20 min-h-[300px]">
+                                                            <ImageWithSkeleton src={img.url} alt="Generated" />
                                                             {/* Overlay actions */}
-                                                            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-colors flex items-end justify-center pb-4 opacity-0 group-hover:opacity-100">
-                                                                <div className="flex gap-2">
+                                                            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/30 transition-all duration-300 flex items-end justify-center pb-4 opacity-0 group-hover:opacity-100 z-20">
+                                                                <div className="flex gap-2 transform translate-y-4 group-hover:translate-y-0 transition-transform duration-300">
                                                                     <button
                                                                         onClick={() => handleDownload(img)}
-                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
+                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all hover:scale-110"
                                                                         title="Download"
                                                                     >
                                                                         <Download className="w-4 h-4" />
                                                                     </button>
                                                                     <button
                                                                         onClick={() => handleRegenerate(img)}
-                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all"
+                                                                        className="p-2.5 rounded-full bg-white/90 text-foreground hover:bg-white shadow-lg transition-all hover:scale-110"
                                                                         title="Regenerate"
                                                                     >
                                                                         <RefreshCw className="w-4 h-4" />
                                                                     </button>
                                                                     <button
                                                                         onClick={() => handleDeleteImage(img.id)}
-                                                                        className="p-2.5 rounded-full bg-white/90 text-destructive hover:bg-white shadow-lg transition-all"
+                                                                        className="p-2.5 rounded-full bg-white/90 text-destructive hover:bg-white shadow-lg transition-all hover:scale-110"
                                                                         title="Delete"
                                                                     >
                                                                         <Trash2 className="w-4 h-4" />
@@ -429,8 +462,8 @@ export default function ChatImageGenerate() {
                                                                 </div>
                                                             </div>
                                                             {/* Done badge */}
-                                                            <div className="absolute bottom-3 right-3 bg-transparent backdrop-blur-sm rounded-full px-2.5 py-1 flex items-center gap-1.5 shadow-sm">
-                                                                <img src="/logo.png" className="h-6 w-6" />
+                                                            <div className="absolute bottom-3 right-3 bg-black/20 backdrop-blur-md rounded-full px-2.5 py-1 flex items-center gap-1.5 shadow-sm border border-white/10 z-20">
+                                                                <img src="/logo.png" className="h-4 w-4" />
                                                                 <span className="text-[10px] font-medium text-white">MaxxieAI</span>
                                                             </div>
                                                         </div>

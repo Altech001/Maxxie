@@ -68,6 +68,11 @@ class DBSessionManager:
                 content_val = msg.content
 
             m = {"role": msg.role, "content": content_val}
+            if msg.meta:
+                try:
+                    m["meta"] = json.loads(msg.meta)
+                except Exception:
+                    m["meta"] = {"raw": msg.meta}
             if msg.file_urls:
                 m["file_urls"] = msg.file_urls.split(",")
             agent.messages.append(m)
@@ -145,6 +150,7 @@ class DBSessionManager:
 
         for msg in new_messages:
             file_urls = ",".join(msg["file_urls"]) if "file_urls" in msg and msg["file_urls"] else None
+            msg_meta = msg.get("meta") if isinstance(msg, dict) else None
             
             content_val = msg["content"]
             if isinstance(content_val, list):
@@ -157,11 +163,29 @@ class DBSessionManager:
                 and isinstance(content_val, str)
                 and content_val.startswith("Tool results:")
             )
-            if is_internal_tool_prompt:
+            is_internal_tool_assistant = (
+                msg.get("role") == "assistant"
+                and isinstance(content_val, str)
+                and (
+                    content_val.strip() == "[Tool call executed]"
+                    or "<tool_call>" in content_val.lower()
+                )
+            )
+            is_internal_meta = (
+                isinstance(msg_meta, dict)
+                and bool(msg_meta.get("internal"))
+            )
+            if is_internal_tool_prompt or is_internal_tool_assistant or is_internal_meta:
                 agent._db_last_msg_idx += 1
                 continue
             
-            msg_tokens = agent.tracker.count_text(content_val)
+            msg_tokens = agent.tracker.count_text(content_val if isinstance(content_val, str) else str(content_val))
+            meta_val = None
+            if isinstance(msg_meta, (dict, list)):
+                try:
+                    meta_val = json.dumps(msg_meta)
+                except Exception:
+                    meta_val = None
 
             db_msg = models.Message(
                 session_id=session_id,
@@ -169,34 +193,14 @@ class DBSessionManager:
                 content=content_val,
                 file_urls=file_urls,
                 tokens=msg_tokens,
+                meta=meta_val,
             )
             db.add(db_msg)
             agent._db_last_msg_idx += 1
 
-        # Generate and persist a better title once we have the first user prompt.
-        if not db_sess.title:
-            first_user_msg = next(
-                (
-                    msg for msg in agent.messages[1:]
-                    if msg.get("role") == "user"
-                    and not str(msg.get("content", "")).startswith("Tool results:")
-                ),
-                None,
-            )
-            if first_user_msg:
-                prompt_text = self._extract_user_text(first_user_msg.get("content"))
-                if prompt_text:
-                    db_sess.title = self._generate_chat_title(agent, prompt_text)
-
+        # Title generation and vector indexing are now handled by background tasks
+        # to avoid blocking the main chat response stream.
         db.commit()
-
-        # Auto-index embeddings (best-effort)
-        try:
-            vs = self.vector_store
-            if vs:
-                vs.index_session(db, session_id)
-        except Exception as e:
-            logger.warning(f"Vector indexing failed for {session_id}: {e}")
 
     def _extract_user_text(self, content) -> str:
         if isinstance(content, str):
@@ -255,18 +259,44 @@ class DBSessionManager:
 
         history = []
         for msg in db_sess.messages:
+            meta_val = {}
+            if msg.meta:
+                try:
+                    meta_val = json.loads(msg.meta)
+                except Exception:
+                    meta_val = {"raw": msg.meta}
+            if isinstance(meta_val, dict) and meta_val.get("internal"):
+                continue
+
             content_val = msg.content
             if msg.role == "user" and isinstance(content_val, str) and content_val.startswith("Tool results:"):
                 continue
-            if content_val and content_val.strip().startswith('['):
+            parsed_list = None
+            if content_val and isinstance(content_val, str) and content_val.strip().startswith('['):
                 try:
-                    lst = json.loads(content_val)
-                    content_val = "\n".join([item.get("text", "") for item in lst if item.get("type") == "text"])
+                    parsed_list = json.loads(content_val)
                 except Exception:
                     pass
+            if isinstance(parsed_list, list):
+                has_rich_blocks = any(
+                    isinstance(item, dict) and item.get("type") != "text"
+                    for item in parsed_list
+                )
+                if has_rich_blocks:
+                    content_val = parsed_list
+                else:
+                    content_val = "\n".join(
+                        [
+                            item.get("text", "")
+                            for item in parsed_list
+                            if isinstance(item, dict) and item.get("type") == "text"
+                        ]
+                    )
             if isinstance(content_val, str):
                 # Strip internal tool tags from stored assistant text.
                 content_val = re.sub(r"<tool_call>[\s\S]*?<\/tool_call>", "", content_val, flags=re.IGNORECASE).strip()
+                if content_val == "[Tool call executed]":
+                    continue
             m = {"role": msg.role, "content": content_val, "created_at": msg.created_at.isoformat() if msg.created_at else None}
             if msg.file_urls:
                 m["file_urls"] = msg.file_urls.split(",")
