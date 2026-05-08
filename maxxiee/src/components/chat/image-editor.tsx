@@ -1,4 +1,4 @@
-import cn from "classnames";
+import { cn } from "@/lib/utils";
 import { LoaderIcon } from "./icons";
 
 type ImageEditorProps = {
@@ -24,21 +24,26 @@ export function ImageEditor({
       })}
     >
       {status === "streaming" ? (
-        <div className="flex flex-row items-center gap-4">
+        <div className="flex flex-col items-center gap-3">
           {!isInline && (
-            <div className="animate-spin">
+            <div className="animate-spin text-primary">
               <LoaderIcon />
             </div>
           )}
-          <div>Generating Image...</div>
+          <div className="text-sm text-muted-foreground font-medium">
+            Generating Image...
+          </div>
         </div>
       ) : (
         <picture>
           <img
             alt={title}
-            className={cn("h-fit w-full max-w-[800px]", {
-              "p-0 md:p-20": !isInline,
-            })}
+            className={cn(
+              "h-fit w-full max-w-[800px] rounded-lg shadow-sm",
+              {
+                "p-0 md:p-20": !isInline,
+              }
+            )}
             src={`data:image/png;base64,${content}`}
           />
         </picture>

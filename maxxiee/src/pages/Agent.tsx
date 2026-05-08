@@ -103,11 +103,13 @@ function ArtifactsPanel({ sessionId }: { sessionId: string | undefined }) {
 function AgentMessageBubble({ msg }: { msg: AgentMessage }) {
   const [toolOpen, setToolOpen] = useState(false);
 
-  if (msg.type === 'thinking') {
+  if (msg.type === 'thinking' || msg.type === 'retrieval') {
     return (
       <div className="flex items-center gap-2 py-2 px-1">
         <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
-        <span className="text-xs text-muted-foreground">Maxxie is thinking...</span>
+        <span className="text-xs text-muted-foreground">
+          {msg.type === 'retrieval' ? msg.content || 'Retrieving sources...' : 'Maxxie is thinking...'}
+        </span>
       </div>
     );
   }
@@ -228,7 +230,7 @@ function AgentMessageBubble({ msg }: { msg: AgentMessage }) {
 // ─── Agent Page ─────────────────────────────────────────────────────────────
 
 export default function Agent() {
-  const { messages, isConnected, isProcessing, session, tokens, speedMode, sendMessage, clearChat, switchModel, newSession, loadSession, closeSession } = useMaxxieAgent();
+  const { messages, isConnected, isProcessing, session, tokens, speedMode, sendMessage, clearChat, switchModel, newSession, loadSession, closeSession, stopMessage } = useMaxxieAgent();
   const { models, activeModelId, setActiveModelId } = useModel();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -238,7 +240,7 @@ export default function Agent() {
   const { data: agentSessions = [] } = useQuery({
     queryKey: ['agent-sessions'],
     queryFn: () => maxxieApi.listSessions(),
-    refetchInterval: 5_000,
+    refetchInterval: 60_000,
   });
 
   const agentConversations: Conversation[] = agentSessions.map(s => ({
@@ -348,6 +350,7 @@ export default function Agent() {
             isLoading={isProcessing}
             renderMessage={(msg) => <AgentMessageBubble key={msg.id} msg={msg} />}
             speedMode={speedMode}
+            onStop={stopMessage}
           />
 
           {/* Right sidebar: Sandbox + Artifacts (desktop only) */}

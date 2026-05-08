@@ -62,6 +62,17 @@ function detectRequiredHandlers(code: string): string[] {
   return handlers;
 }
 
+const loadPyodideScript = async () => {
+  if (typeof (globalThis as any).loadPyodide !== "undefined") return;
+  return new Promise<void>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/pyodide/v0.23.4/full/pyodide.js";
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("Failed to load Pyodide script"));
+    document.head.appendChild(script);
+  });
+};
+
 type Metadata = {
   outputs: ConsoleOutput[];
 };
@@ -82,8 +93,8 @@ export const codeArtifact = new Artifact<"code", Metadata>({
         content: streamPart.data,
         isVisible:
           draftArtifact.status === "streaming" &&
-          draftArtifact.content.length > 300 &&
-          draftArtifact.content.length < 310
+            draftArtifact.content.length > 300 &&
+            draftArtifact.content.length < 310
             ? true
             : draftArtifact.isVisible,
         status: "streaming",
@@ -133,8 +144,9 @@ export const codeArtifact = new Artifact<"code", Metadata>({
         }));
 
         try {
-          // @ts-expect-error - loadPyodide is not defined
-          const currentPyodideInstance = await globalThis.loadPyodide({
+          await loadPyodideScript();
+
+          const currentPyodideInstance = await (globalThis as any).loadPyodide({
             indexURL: "https://cdn.jsdelivr.net/pyodide/v0.23.4/full/",
           });
 

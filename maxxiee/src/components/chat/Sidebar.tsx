@@ -31,7 +31,7 @@ import {
   Sun,
   type LucideIcon
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ArtifactDialog from '../context/artifactdialog';
 import CustomizeModal from './CustomizeModal';
@@ -58,6 +58,7 @@ interface SidebarProps {
   conversations: Conversation[];
   activeId: string | null;
   onSelect: (id: string) => void;
+  onPrefetch?: (id: string) => void;
   onNewChat: () => void;
   onDelete: (id: string | string[]) => void;
   isOpen: boolean;
@@ -71,6 +72,7 @@ export default function Sidebar({
   conversations,
   activeId,
   onSelect,
+  onPrefetch,
   onNewChat,
   onDelete,
   isOpen,
@@ -167,13 +169,15 @@ export default function Sidebar({
     setIsSelectMode(false);
   };
 
-  const sortedConversations = [...conversations].sort((a, b) => {
-    const aPinned = pinnedIds.includes(a.id);
-    const bPinned = pinnedIds.includes(b.id);
-    if (aPinned && !bPinned) return -1;
-    if (!aPinned && bPinned) return 1;
-    return 0;
-  });
+  const sortedConversations = useMemo(() => {
+    return [...conversations].sort((a, b) => {
+      const aPinned = pinnedIds.includes(a.id);
+      const bPinned = pinnedIds.includes(b.id);
+      if (aPinned && !bPinned) return -1;
+      if (!aPinned && bPinned) return 1;
+      return 0;
+    });
+  }, [conversations, pinnedIds]);
 
   // ── Search ──
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,8 +227,8 @@ export default function Sidebar({
     },
     {
       icon: Presentation, label: 'Create Slides', onClick: () => {
-        if (location.pathname !== '/') {
-          navigate('/');
+        if (location.pathname !== '/slides') {
+          navigate('/slides');
         }
         onClose?.();
       }
@@ -372,7 +376,17 @@ export default function Sidebar({
                 {searchResults.map((r, i) => (
                   <button
                     key={`${r.session_id}-${r.message_id}-${i}`}
-                    onClick={() => { onSelect(r.session_id); setSearchQuery(''); setSearchResults([]); onClose?.(); }}
+                    onMouseEnter={() => onPrefetch?.(r.session_id)}
+                    onClick={() => {
+                      if (location.pathname !== '/') {
+                        navigate(`/?session=${r.session_id}`);
+                      } else {
+                        onSelect(r.session_id);
+                      }
+                      setSearchQuery('');
+                      setSearchResults([]);
+                      onClose?.();
+                    }}
                     className="w-full text-left px-3 py-2 rounded hover:bg-sidebar-accent/60 transition-colors"
                   >
                     <p className="text-[12px] text-foreground truncate overflow-hidden">{r.content_preview}</p>
@@ -431,14 +445,20 @@ export default function Sidebar({
                 return (
                   <div
                     key={conv.id}
+                    onMouseEnter={() => onPrefetch?.(conv.id)}
                     onClick={() => {
                       if (isSelectMode) {
                         toggleSelect(conv.id);
                       } else {
+                        if (activeId === conv.id) {
+                          onClose?.();
+                          return;
+                        }
                         if (location.pathname !== '/') {
                           navigate(`/?session=${conv.id}`);
+                        } else {
+                          onSelect(conv.id);
                         }
-                        onSelect(conv.id);
                         onClose?.();
                       }
                     }}

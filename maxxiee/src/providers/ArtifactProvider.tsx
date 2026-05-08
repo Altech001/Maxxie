@@ -1,27 +1,15 @@
-import { useState, type ReactNode } from "react";
-import {
-  ArtifactContext,
-  initialArtifactData,
-} from "@/hooks/use-artifact";
-import type { UIArtifact } from "@/components/chat/artifact";
+import { type ReactNode } from "react";
 
 interface ArtifactProviderProps {
   children: ReactNode;
 }
 
 /**
- * Provides artifact state to the component tree.
- * Wraps the Chat page so artifact panel + chat area can share state.
+ * ArtifactProvider wrapper.
+ * Artifact state is managed globally via SWR in the useArtifact hook,
+ * so this component simply renders its children.
+ * Kept as a wrapper for future extensibility (e.g. cleanup on unmount).
  */
 export function ArtifactProvider({ children }: ArtifactProviderProps) {
-  const [artifact, setArtifact] = useState<UIArtifact>(initialArtifactData);
-  const [metadata, setMetadata] = useState<any>(null);
-
-  return (
-    <ArtifactContext.Provider
-      value={{ artifact, setArtifact, metadata, setMetadata }}
-    >
-      {children}
-    </ArtifactContext.Provider>
-  );
+  return <>{children}</>;
 }

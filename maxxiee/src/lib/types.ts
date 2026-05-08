@@ -32,11 +32,12 @@ export interface DataUIPart {
 }
 
 export type CustomUIDataTypes = {
-  "data-textDelta": string;
-  "data-codeDelta": string;
-  "data-sheetDelta": string;
-  "data-imageDelta": string;
-  "data-suggestion": Suggestion;
+  textDelta: string;
+  codeDelta: string;
+  sheetDelta: string;
+  imageDelta: string;
+  pdfDelta: string;
+  suggestion: Suggestion;
 };
 
 // ─── Document / Artifact Types ──────────────────────────────────────────────

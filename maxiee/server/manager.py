@@ -11,6 +11,7 @@ import json
 import re
 import uuid
 from datetime import datetime
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from agents import MaxxieAgent, AgentConfig
 from server import models
@@ -251,9 +252,15 @@ class DBSessionManager:
 
     # ── DB-Direct Read Methods (no agent needed) ─────────────────────────
 
-    def get_history_from_db(self, db: Session, session_id: str) -> list[dict] | None:
+    def get_history_from_db(
+        self,
+        db: Session,
+        session_id: str,
+        db_sess: models.Session | None = None,
+    ) -> list[dict] | None:
         """Read message history directly from DB. Returns None if session doesn't exist."""
-        db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+        if db_sess is None:
+            db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
         if not db_sess:
             return None
 
@@ -309,13 +316,12 @@ class DBSessionManager:
         if not db_sess:
             return None
 
-        msg_count = db.query(models.Message).filter(models.Message.session_id == session_id).count()
         return {
             "session_id": db_sess.id,
             "model": db_sess.model,
             "workspace": db_sess.workspace,
             "sandbox_dir": db_sess.sandbox_dir,
-            "message_count": msg_count,
+            "message_count": 0,
             "input_tokens": db_sess.input_tokens or 0,
             "output_tokens": db_sess.output_tokens or 0,
             "total_tokens": db_sess.total_tokens or 0,
@@ -340,28 +346,58 @@ class DBSessionManager:
     def list_sessions(self, db: Session) -> list[dict]:
         """List all sessions directly from DB. No agent loading required."""
         sessions = db.query(models.Session).order_by(models.Session.updated_at.desc()).all()
+        if not sessions:
+            return []
+
+        session_ids = [s.id for s in sessions]
+
+        count_rows = (
+            db.query(models.Message.session_id, func.count(models.Message.id))
+            .filter(models.Message.session_id.in_(session_ids))
+            .group_by(models.Message.session_id)
+            .all()
+        )
+        msg_counts = {sid: count for sid, count in count_rows}
+
+        first_user_ids = (
+            db.query(
+                models.Message.session_id.label("session_id"),
+                func.min(models.Message.id).label("first_id"),
+            )
+            .filter(
+                models.Message.session_id.in_(session_ids),
+                models.Message.role == "user",
+            )
+            .group_by(models.Message.session_id)
+            .subquery()
+        )
+
+        first_user_rows = (
+            db.query(models.Message.session_id, models.Message.content)
+            .join(first_user_ids, models.Message.id == first_user_ids.c.first_id)
+            .all()
+        )
+        first_user_map = {sid: content for sid, content in first_user_rows}
+
         result = []
         for s in sessions:
-            # Get message count without loading all messages
-            msg_count = db.query(models.Message).filter(models.Message.session_id == s.id).count()
+            msg_count = int(msg_counts.get(s.id, 0))
 
             # Get title from first user message
             title = "New Chat"
-            first_user_msg = (
-                db.query(models.Message)
-                .filter(
-                    models.Message.session_id == s.id,
-                    models.Message.role == "user",
-                )
-                .order_by(models.Message.id)
-                .first()
-            )
-            if first_user_msg and not first_user_msg.content.startswith("Tool results:"):
-                content_val = first_user_msg.content
+            first_user_content = first_user_map.get(s.id)
+            if first_user_content and not first_user_content.startswith("Tool results:"):
+                content_val = first_user_content
                 if content_val and content_val.strip().startswith('['):
                     try:
                         lst = json.loads(content_val)
-                        content_val = "\n".join([item.get("text", "") for item in lst if item.get("type") == "text"])
+                        content_val = "\n".join(
+                            [
+                                item.get("text", "")
+                                for item in lst
+                                if isinstance(item, dict) and item.get("type") == "text"
+                            ]
+                        )
                     except Exception:
                         pass
                 title = content_val[:50] + "..." if len(content_val) > 50 else content_val

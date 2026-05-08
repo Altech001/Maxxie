@@ -4,11 +4,11 @@ from server.schemas import ModelSwitch
 router = APIRouter(tags=["models"])
 
 AVAILABLE_MODELS = [
-    {"id": "meta/llama-3.3-70b-instruct", "name": "Llama 3.3 70B", "provider": "meta", "category": "chat"},
-    {"id": "meta/llama-3.1-405b-instruct", "name": "Llama 3.1 405B", "provider": "meta", "category": "chat"},
-    {"id": "meta/llama-3.1-70b-instruct", "name": "Llama 3.1 70B", "provider": "meta", "category": "chat"},
-    {"id": "meta/llama-3.1-8b-instruct", "name": "Llama 3.1 8B", "provider": "meta", "category": "chat"},
+    {"id": "meta/llama-3.1-8b-instruct", "name": "Llama 3.1 8B (Fast)", "provider": "meta", "category": "chat"},
     {"id": "meta/llama-4-maverick-17b-128e-instruct", "name": "Llama 4 Maverick", "provider": "meta", "category": "chat"},
+    {"id": "meta/llama-3.3-70b-instruct", "name": "Llama 3.3 70B", "provider": "meta", "category": "chat"},
+    {"id": "meta/llama-3.1-70b-instruct", "name": "Llama 3.1 70B", "provider": "meta", "category": "chat"},
+    {"id": "meta/llama-3.1-405b-instruct", "name": "Llama 3.1 405B", "provider": "meta", "category": "chat"},
     {"id": "deepseek-ai/deepseek-v3.2", "name": "DeepSeek V3.2", "provider": "deepseek", "category": "chat"},
     {"id": "deepseek-ai/deepseek-v3.1-terminus", "name": "DeepSeek V3.1 Terminus", "provider": "deepseek", "category": "chat"},
     {"id": "google/gemma-4-31b-it", "name": "Gemma 4 31B", "provider": "google", "category": "chat"},

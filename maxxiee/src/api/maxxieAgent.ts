@@ -19,6 +19,22 @@ export interface AgentSession {
   updated_at?: string;
 }
 
+export interface SessionHistoryMessage {
+  role: string;
+  content: string | Array<Record<string, unknown>>;
+  file_urls?: string[];
+  created_at?: string;
+}
+
+export interface SessionDetails extends AgentSession {
+  messages: SessionHistoryMessage[];
+  artifacts?: Artifact[];
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  total_calls?: number;
+}
+
 export interface SearchResult {
   message_id: number;
   session_id: string;
@@ -71,7 +87,7 @@ export interface Artifact {
 
 export type WsEventType =
   | 'session' | 'thinking' | 'text' | 'tool_call'
-  | 'tool_result' | 'tokens' | 'done' | 'error' | 'info' | 'history' | 'text_delta';
+  | 'tool_result' | 'tokens' | 'done' | 'error' | 'info' | 'history' | 'text_delta' | 'retrieval' | 'sources';
 
 export interface WsEvent {
   type: WsEventType;
@@ -111,11 +127,11 @@ export const maxxieApi = {
   // Sessions
   createSession: () => post<AgentSession>('/sessions'),
   listSessions: () => get<AgentSession[]>('/sessions'),
-  getSession: (id: string) => get<AgentSession>(`/sessions/${id}`),
+  getSession: (id: string) => get<SessionDetails>(`/sessions/${id}`),
   resetSession: (id: string) => post<{ status: string }>(`/sessions/${id}/reset`),
   deleteSession: (id: string) => del<{ status: string }>(`/sessions/${id}`),
   getTokens: (id: string) => get<TokenInfo>(`/sessions/${id}/tokens`),
-  getHistory: (id: string) => get<{ history: { role: string; content: string; file_urls?: string[] }[] }>(`/sessions/${id}/history`),
+  getHistory: (id: string) => get<{ history: SessionHistoryMessage[] }>(`/sessions/${id}/history`),
 
   // Models
   listModels: () => get<{ models: AgentModel[] }>('/models'),

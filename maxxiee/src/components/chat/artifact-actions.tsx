@@ -45,7 +45,7 @@ function PureArtifactActions({
   };
 
   return (
-    <div className="flex flex-col items-center gap-0.5">
+    <div className="flex flex-row items-center gap-0.5">
       {artifactDefinition.actions.map((action) => {
         const disabled =
           isLoading || artifact.status === "streaming"
@@ -59,12 +59,12 @@ function PureArtifactActions({
             <TooltipTrigger asChild>
               <button
                 className={cn(
-                  "flex items-center justify-center rounded-full p-3 text-muted-foreground transition-all duration-150",
-                  "hover:text-foreground",
+                  "flex items-center justify-center rounded-lg p-2 text-muted-foreground transition-all duration-150",
+                  "hover:text-foreground hover:bg-muted/60",
                   "active:scale-95",
                   "disabled:pointer-events-none disabled:opacity-30",
                   {
-                    "text-foreground":
+                    "bg-muted/60 text-foreground":
                       mode === "diff" && action.description === "View changes",
                   }
                 )}
@@ -85,7 +85,7 @@ function PureArtifactActions({
                 {action.icon}
               </button>
             </TooltipTrigger>
-            <TooltipContent side="left" sideOffset={8}>
+            <TooltipContent side="bottom" sideOffset={8}>
               {action.description}
             </TooltipContent>
           </Tooltip>

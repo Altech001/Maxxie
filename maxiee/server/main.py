@@ -36,9 +36,12 @@ with engine.begin() as conn:
     try:
         stored_files_cols = {col["name"] for col in inspector.get_columns("stored_files")}
         if "data" not in stored_files_cols:
-            conn.execute(text("ALTER TABLE stored_files ADD COLUMN data BLOB"))
-    except Exception:
-        pass
+            if engine.dialect.name == "postgresql":
+                conn.execute(text("ALTER TABLE stored_files ADD COLUMN data BYTEA"))
+            else:
+                conn.execute(text("ALTER TABLE stored_files ADD COLUMN data BLOB"))
+    except Exception as e:
+        print(f"Error adding data column to stored_files: {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

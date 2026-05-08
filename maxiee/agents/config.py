@@ -4,6 +4,16 @@ import os
 from dataclasses import dataclass, field
 
 
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except Exception:
+        return default
+
+
 @dataclass
 class AgentConfig:
     """Configuration for the Maxxie agent."""
@@ -21,7 +31,7 @@ class AgentConfig:
     )
     model: str = field(
         default_factory=lambda: os.environ.get(
-            "MAXXIE_MODEL", "meta/llama-3.3-70b-instruct"
+            "MAXXIE_MODEL", "meta/llama-3.1-8b-instruct"
         )
     )
     workspace: str = field(
@@ -29,7 +39,7 @@ class AgentConfig:
     )
     max_iterations: int = 15
     temperature: float = 0.1
-    max_tokens: int = 4096
+    max_tokens: int = field(default_factory=lambda: _env_int("MAXXIE_MAX_TOKENS", 2048))
     sandbox_dir: str = field(default="")
 
     def __post_init__(self):

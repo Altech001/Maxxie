@@ -40,16 +40,27 @@ async def list_all_sessions(db: Session = Depends(get_db)):
 @router.get("/{session_id}")
 async def get_session(session_id: str, db: Session = Depends(get_db)):
     """Get full session data including messages and artifacts."""
-    info = manager.get_session_info_from_db(db, session_id)
-    if not info:
-        return JSONResponse(status_code=404, content={"error": "Session not found"})
-    
-    # Load messages
-    history = manager.get_history_from_db(db, session_id)
-    info["messages"] = history or []
-    
-    # Load artifacts
     db_sess = db.query(models.Session).filter(models.Session.id == session_id).first()
+    if not db_sess:
+        return JSONResponse(status_code=404, content={"error": "Session not found"})
+
+    info = {
+        "session_id": db_sess.id,
+        "model": db_sess.model,
+        "workspace": db_sess.workspace,
+        "sandbox_dir": db_sess.sandbox_dir,
+        "input_tokens": db_sess.input_tokens or 0,
+        "output_tokens": db_sess.output_tokens or 0,
+        "total_tokens": db_sess.total_tokens or 0,
+        "total_calls": db_sess.total_calls or 0,
+        "created_at": db_sess.created_at.isoformat() if db_sess.created_at else None,
+        "updated_at": db_sess.updated_at.isoformat() if db_sess.updated_at else None,
+    }
+
+    history = manager.get_history_from_db(db, session_id, db_sess=db_sess)
+    info["messages"] = history or []
+    info["message_count"] = len(info["messages"])
+
     import json
     try:
         info["artifacts"] = json.loads(db_sess.artifacts) if db_sess.artifacts else []

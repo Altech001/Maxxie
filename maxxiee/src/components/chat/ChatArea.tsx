@@ -11,6 +11,7 @@ interface ChatAreaProps {
   messages: any[];
   onSend: (text: string, fileUrls: string[], speedMode: string) => void;
   onRegenerate?: (index: number) => void;
+  onEditMessage?: (messageIndex: number, newContent: string, regenerate: boolean) => void;
   isLoading: boolean;
   renderMessage?: (msg: any, i: number) => React.ReactNode;
   models?: AgentModel[];
@@ -18,10 +19,14 @@ interface ChatAreaProps {
   onModelSelect?: (modelId: string) => void;
   speedMode?: 'fast' | 'reasoning';
   onToggleSidebar?: () => void;
+  onStop?: () => void;
 }
 
-export default function ChatArea({ messages, onSend, onRegenerate, isLoading, renderMessage, models: propModels, activeModel: propActiveModel, onModelSelect: propOnModelSelect, speedMode = 'fast', onToggleSidebar }: ChatAreaProps) {
+export default function ChatArea({ messages, onSend, onRegenerate, onEditMessage, isLoading, renderMessage, models: propModels, activeModel: propActiveModel, onModelSelect: propOnModelSelect, speedMode = 'fast', onToggleSidebar, onStop }: ChatAreaProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isUserScrolledUpRef = useRef(false);
+  const prevMessageCountRef = useRef(messages.length);
   const [showActivityPanel, setShowActivityPanel] = useState(true);
 
   const { models: ctxModels, activeModelId: ctxActiveModelId, setActiveModelId: ctxSetActiveModelId } = useModel();
@@ -31,20 +36,42 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
   const finalOnModelSelect = propOnModelSelect || ctxSetActiveModelId;
   const activeModelData = finalModels.find(m => m.id === finalActiveModelId) || finalModels[0];
 
+  const handleScroll = React.useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+    isUserScrolledUpRef.current = distanceFromBottom > 150;
+  }, []);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const isNewMessage = messages.length > prevMessageCountRef.current;
+    if (messages.length === 0) {
+      isUserScrolledUpRef.current = false;
+    }
+    prevMessageCountRef.current = messages.length;
+
+    if (!isUserScrolledUpRef.current || isNewMessage) {
+      // Use a small timeout to allow DOM layout to update before scrolling
+      setTimeout(() => {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 50);
+    }
   }, [messages, isLoading]);
 
   const activityEvents = useMemo(
     () => speedMode === 'fast'
       ? []
-      : messages.filter((m) => m?._agentType === 'thinking' || m?._agentType === 'tool_call' || m?._agentType === 'tool_result'),
+      : messages.filter((m) => {
+        const type = m?._agentType || m?.type;
+        return type === 'thinking' || type === 'retrieval' || type === 'tool_call' || type === 'tool_result';
+      }),
     [messages, speedMode]
   );
 
   const hasActivity = activityEvents.length > 0 || isLoading;
   const isEmpty = messages.length === 0 && !isLoading;
   const canShowPanel = !isEmpty && speedMode !== 'fast';
+  const hasStreamingAssistant = messages.some((message) => Boolean(message?._isStreaming));
 
   return (
     <div className="flex-1 flex flex-col h-full overflow-hidden">
@@ -131,13 +158,17 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
             <h2 className="text-[22px] font-bold text-foreground flex items-center justify-center gap-2"> </h2>
           </div>
           <div className="w-full max-w-3xl">
-            <ChatInput onSend={onSend} isLoading={isLoading} emptyState />
+            <ChatInput onSend={onSend} isLoading={isLoading} emptyState onStop={onStop} />
           </div>
         </div>
       ) : (
         <>
           <div className="flex-1 flex min-h-0">
-            <div className="flex-1 overflow-y-auto custom-scrollbar">
+            <div 
+              ref={scrollContainerRef}
+              onScroll={handleScroll}
+              className="flex-1 overflow-y-auto custom-scrollbar"
+            >
               <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
                 {messages.map((msg, i) =>
                   renderMessage ? renderMessage(msg, i) : (
@@ -145,14 +176,25 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
                       key={i}
                       message={msg}
                       onRegenerate={msg.role === 'assistant' ? () => onRegenerate?.(i) : undefined}
+                      onEditMessage={msg.role === 'user' ? (_origMsg, newContent, regenerate) => onEditMessage?.(i, newContent, regenerate) : undefined}
                     />
                   )
                 )}
 
-                {isLoading && speedMode !== 'fast' && (
-                  <div className="flex items-center gap-2 ml-1 opacity-50">
-                    <span className="text-sm font-mono tracking-wide text-muted-foreground animate-pulse">...</span>
-                    <span className="text-xs text-muted-foreground">Thinking...</span>
+                {isLoading && !hasStreamingAssistant && (
+                  <div className="rounded-xl border px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-medium text-muted-foreground">
+                        {speedMode === 'fast'
+                          ? 'Thinking response...'
+                          : (activityEvents.at(-1)?.content || 'Reasoning before retrieval')}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-1.5 pl-0.5">
+                      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60 animate-bounce" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60 animate-bounce [animation-delay:120ms]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/60 animate-bounce [animation-delay:240ms]" />
+                    </div>
                   </div>
                 )}
 
@@ -188,17 +230,19 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
                 {showActivityPanel && (
                   <div className="p-2 space-y-2 overflow-y-auto custom-scrollbar">
                     {activityEvents.slice(-20).map((event, idx) => {
-                      const type = event?._agentType;
+                      const type = event?._agentType || event?.type;
                       const label = type === 'thinking'
                         ? (event.content || 'Thinking')
-                        : type === 'tool_call'
-                          ? `Running ${event?._toolName || 'tool'}`
-                          : `${event?._toolName || 'Tool'} completed`;
+                        : type === 'retrieval'
+                          ? (event.content || 'Retrieving sources')
+                          : type === 'tool_call'
+                            ? `Running ${event?._toolName || 'tool'}`
+                            : `${event?._toolName || 'Tool'} completed`;
 
                       return (
                         <div key={`${type}-${idx}`} className="rounded-md border border-border/70 bg-background/70 px-2.5 py-2 text-[11px] opacity-80">
                           <div className="flex items-center gap-1.5 text-muted-foreground">
-                            {type === 'thinking' ? <Brain className="w-3 h-3" /> : <Wrench className="w-3 h-3" />}
+                            {type === 'thinking' || type === 'retrieval' ? <Brain className="w-3 h-3" /> : <Wrench className="w-3 h-3" />}
                             <span className="truncate">{label}</span>
                           </div>
                         </div>
@@ -217,7 +261,7 @@ export default function ChatArea({ messages, onSend, onRegenerate, isLoading, re
             )}
           </div>
 
-          <ChatInput onSend={onSend} isLoading={isLoading} />
+          <ChatInput onSend={onSend} isLoading={isLoading} onStop={onStop} />
         </>
       )}
     </div>

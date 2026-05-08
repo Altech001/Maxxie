@@ -51,7 +51,7 @@ export function DocumentPreview({
     Document[]
   >(
     result
-      ? `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/api/document?id=${result.id}`
+      ? `/api/document?id=${result.id}`
       : null,
     fetcher
   );

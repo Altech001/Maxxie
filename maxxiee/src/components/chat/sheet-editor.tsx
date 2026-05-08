@@ -1,11 +1,5 @@
 "use client";
 
-// Use class-based dark mode detection (matches Sidebar.tsx toggle)
-function useResolvedTheme() {
-  const isDark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
-  return isDark ? "dark" : "light";
-}
-
 import { parse, unparse } from "papaparse";
 import { memo, useMemo, useRef, useCallback } from "react";
 import { AgGridReact } from "ag-grid-react";
@@ -14,6 +8,12 @@ import { cn } from "@/lib/utils";
 
 import "ag-grid-community/styles/ag-grid.css";
 import "ag-grid-community/styles/ag-theme-quartz.css";
+
+// Use class-based dark mode detection (matches Sidebar.tsx toggle)
+function useResolvedTheme() {
+  const isDark = typeof document !== "undefined" && document.documentElement.classList.contains("dark");
+  return isDark ? "dark" : "light";
+}
 
 type SheetEditorProps = {
   content: string;

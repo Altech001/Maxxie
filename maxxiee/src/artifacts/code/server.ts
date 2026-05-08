@@ -1,59 +1,14 @@
-import { streamText } from "ai";
-import { codePrompt, updateDocumentPrompt } from "@/lib/ai/prompts";
-import { getLanguageModel } from "@/lib/ai/providers";
-import { createDocumentHandler } from "@/lib/artifacts/server";
+/**
+ * Code artifact server handler — STUB.
+ *
+ * In the original Next.js template this ran server-side with the AI SDK.
+ * In the Vite SPA + FastAPI architecture, code generation is handled
+ * by the Python backend. This file is kept as a type-compatible stub
+ * so client-side imports don't break.
+ */
 
-function stripFences(code: string): string {
-  return code
-    .replace(/^```[\w]*\n?/, "")
-    .replace(/\n?```\s*$/, "")
-    .trim();
-}
-
-export const codeDocumentHandler = createDocumentHandler<"code">({
-  kind: "code",
-  onCreateDocument: async ({ title, dataStream, modelId }) => {
-    let draftContent = "";
-
-    const { fullStream } = streamText({
-      model: getLanguageModel(modelId),
-      system: `${codePrompt}\n\nOutput ONLY the code. No explanations, no markdown fences, no wrapping.`,
-      prompt: title,
-    });
-
-    for await (const delta of fullStream) {
-      if (delta.type === "text-delta") {
-        draftContent += delta.text;
-        dataStream.write({
-          type: "data-codeDelta",
-          data: stripFences(draftContent),
-          transient: true,
-        });
-      }
-    }
-
-    return stripFences(draftContent);
-  },
-  onUpdateDocument: async ({ document, description, dataStream, modelId }) => {
-    let draftContent = "";
-
-    const { fullStream } = streamText({
-      model: getLanguageModel(modelId),
-      system: `${updateDocumentPrompt(document.content, "code")}\n\nOutput ONLY the complete updated code. No explanations, no markdown fences, no wrapping.`,
-      prompt: description,
-    });
-
-    for await (const delta of fullStream) {
-      if (delta.type === "text-delta") {
-        draftContent += delta.text;
-        dataStream.write({
-          type: "data-codeDelta",
-          data: stripFences(draftContent),
-          transient: true,
-        });
-      }
-    }
-
-    return stripFences(draftContent);
-  },
-});
+export const codeDocumentHandler = {
+  kind: "code" as const,
+  onCreateDocument: async () => "",
+  onUpdateDocument: async () => "",
+};

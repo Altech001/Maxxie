@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Menu } from 'lucide-react';
-import { maxxieApi } from '@/api/maxxieAgent';
+import { maxxieApi, type AgentSession } from '@/api/maxxieAgent';
 import Sidebar, { type Conversation } from '../components/chat/Sidebar';
 import ChatArea from '../components/chat/ChatArea';
 import { useMaxxieAgent } from '@/hooks/useMaxxieAgent';
@@ -12,35 +12,101 @@ import { ArtifactPanel } from '@/components/chat/artifact';
 import { AnimatePresence } from 'framer-motion';
 import { useArtifact } from '@/hooks/use-artifact';
 
+const SESSION_LIST_CACHE_KEY = 'maxxie_session_list_cache_v1';
+
+function readSessionListCache(): AgentSession[] {
+  try {
+    const raw = localStorage.getItem(SESSION_LIST_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSessionListCache(sessions: AgentSession[]) {
+  try {
+    localStorage.setItem(SESSION_LIST_CACHE_KEY, JSON.stringify(sessions));
+  } catch {
+    // ignore storage failures
+  }
+}
+
 function ChatContent() {
-  const { messages, isProcessing, isConnected, session, speedMode, sendMessage, newSession, loadSession, closeSession, switchModel } = useMaxxieAgent();
+  const { messages, isProcessing, isConnected, session, speedMode, sendMessage, newSession, loadSession, closeSession, switchModel, editLocalMessage, stopMessage } = useMaxxieAgent();
   const { activeModelId, setActiveModelId } = useModel();
   const { artifact } = useArtifact();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [optimisticActiveSessionId, setOptimisticActiveSessionId] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
+  const prefetchedSessionsRef = useRef<Set<string>>(new Set());
+
+  const prefetchSession = useCallback(async (sessionId: string) => {
+    if (!sessionId) return;
+    if (prefetchedSessionsRef.current.has(sessionId)) return;
+    prefetchedSessionsRef.current.add(sessionId);
+
+    try {
+      const history = await maxxieApi.getHistory(sessionId);
+      const ts = new Date().toISOString();
+      const normalized = history.history.map((message, index) => ({
+        id: `prefetch-${sessionId}-${index}`,
+        type: message.role === 'user' ? 'user' : 'assistant',
+        content: typeof message.content === 'string' ? message.content : JSON.stringify(message.content || ''),
+        file_urls: message.file_urls,
+        timestamp: ts,
+      }));
+      sessionStorage.setItem(`maxxie_history_${sessionId}`, JSON.stringify(normalized));
+    } catch {
+      prefetchedSessionsRef.current.delete(sessionId);
+    }
+  }, []);
 
   // Auto-load session from URL query param (?session=xxx)
   useEffect(() => {
     const urlSession = searchParams.get('session');
     if (urlSession && isConnected && session?.session_id !== urlSession) {
-      loadSession(urlSession);
+      setOptimisticActiveSessionId(urlSession);
+      loadSession(urlSession).finally(() => {
+        setOptimisticActiveSessionId((current) =>
+          current === urlSession ? null : current
+        );
+      });
       // Clean the URL so it doesn't re-trigger
       setSearchParams({}, { replace: true });
     }
   }, [searchParams, isConnected, session, loadSession, setSearchParams]);
 
-  const { data: agentSessions = [] } = useQuery({
+  const { data: agentSessions = [], isFetching: isFetchingSessions } = useQuery({
     queryKey: ['agent-sessions'],
-    queryFn: () => maxxieApi.listSessions(),
-    refetchInterval: 5_000,
+    queryFn: async () => {
+      const sessions = await maxxieApi.listSessions();
+      writeSessionListCache(sessions);
+      return sessions;
+    },
+    initialData: readSessionListCache,
+    staleTime: 30_000,
+    gcTime: 10 * 60_000,
+    refetchInterval: 30_000,
   });
 
   const agentConversations: Conversation[] = agentSessions.map(s => ({
     id: s.session_id,
     title: s.title || `Chat (${s.model.split('/').pop()})`,
   }));
+
+  useEffect(() => {
+    const topSessions = agentSessions
+      .map((sessionData) => sessionData.session_id)
+      .filter((id) => id && id !== session?.session_id)
+      .slice(0, 4);
+    topSessions.forEach((id) => {
+      prefetchSession(id);
+    });
+  }, [agentSessions, prefetchSession, session?.session_id]);
 
   // Sync global model selection with session
   useEffect(() => {
@@ -50,18 +116,43 @@ function ChatContent() {
   }, [activeModelId, session, switchModel]);
 
   const handleNewChat = () => {
+    setOptimisticActiveSessionId(null);
     newSession();
   };
 
+  const handleSelectSession = useCallback((sessionId: string) => {
+    setOptimisticActiveSessionId(sessionId);
+    loadSession(sessionId).finally(() => {
+      setOptimisticActiveSessionId((current) =>
+        current === sessionId ? null : current
+      );
+    });
+  }, [loadSession]);
+
   const handleDelete = async (idOrIds: string | string[]) => {
+    const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
+    const prevSessions = queryClient.getQueryData<AgentSession[]>(['agent-sessions']) || [];
+    const nextSessions = prevSessions.filter((sessionData) => !ids.includes(sessionData.session_id));
+
+    queryClient.setQueryData(['agent-sessions'], nextSessions);
+    writeSessionListCache(nextSessions);
+
+    ids.forEach((id) => {
+      prefetchedSessionsRef.current.delete(id);
+      sessionStorage.removeItem(`maxxie_history_${id}`);
+    });
+
+    if (session?.session_id && ids.includes(session.session_id)) {
+      closeSession();
+      setOptimisticActiveSessionId(null);
+    }
+
     try {
-      const ids = Array.isArray(idOrIds) ? idOrIds : [idOrIds];
       await Promise.all(ids.map(id => maxxieApi.deleteSession(id)));
       queryClient.invalidateQueries({ queryKey: ['agent-sessions'] });
-      if (session?.session_id && ids.includes(session.session_id)) {
-        closeSession();
-      }
     } catch (e) {
+      queryClient.setQueryData(['agent-sessions'], prevSessions);
+      writeSessionListCache(prevSessions);
       console.error(e);
     }
   };
@@ -79,6 +170,17 @@ function ChatContent() {
     }
   };
 
+  const handleEditMessage = async (messageIndex: number, newContent: string, regenerate: boolean) => {
+    const msg = messages[messageIndex];
+    if (!msg) return;
+
+    if (regenerate) {
+      sendMessage(newContent, msg.file_urls, speedMode);
+    } else {
+      editLocalMessage(msg.id, newContent);
+    }
+  };
+
   // Map AgentMessage to ChatMessage for ChatArea
   // Include ALL message types so thinking/tool calls render properly
   const mappedMessages = messages.map(m => ({
@@ -91,16 +193,20 @@ function ChatContent() {
     _toolName: m.toolName,
     _toolArgs: m.toolArgs,
     _isStreaming: m.isStreaming,
+    _sources: m.sources,
+    _cached: m.cached,
   }));
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
       <Sidebar
         conversations={agentConversations}
-        activeId={session?.session_id || null}
-        onSelect={loadSession}
+        activeId={optimisticActiveSessionId || session?.session_id || null}
+        onSelect={handleSelectSession}
+        onPrefetch={prefetchSession}
         onNewChat={handleNewChat}
         onDelete={handleDelete}
+        loading={agentSessions.length === 0 && isFetchingSessions}
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         isCollapsed={isSidebarCollapsed}
@@ -123,9 +229,11 @@ function ChatContent() {
             messages={mappedMessages}
             onSend={handleSend}
             onRegenerate={handleRegenerate}
+            onEditMessage={handleEditMessage}
             isLoading={isProcessing}
             speedMode={speedMode}
             onToggleSidebar={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+            onStop={stopMessage}
           />
         </div>
 

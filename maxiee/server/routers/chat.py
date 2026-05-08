@@ -2,6 +2,7 @@
 # type: ignore
 
 import json
+import re
 import time
 
 import asyncio
@@ -111,12 +112,13 @@ async def stream_chat(body: ChatStreamRequest, background_tasks: BackgroundTasks
             }
         )
         if show_internal_steps:
-            yield _event({"type": "thinking", "content": "Processing..."})
+            yield _event({"type": "thinking", "content": "Thinking through the best approach..."})
 
         async for event in _run_agent_stream_async(
             agent=agent,
             user_input=content,
             file_urls=file_urls,
+            speed_mode=speed_mode,
             show_internal_steps=show_internal_steps,
             allowed_tools=allowed_tools,
         ):
@@ -158,6 +160,8 @@ DEFAULT_SIMPLE_TOOLS = {
     "edit_file",
 }
 TOOL_RESULT_PREVIEW_LIMIT = 800
+RETRIEVAL_TOOLS = {"web_search", "web_fetch"}
+URL_PATTERN = re.compile(r"(https?://[^\s<>'\"\\)]+)")
 
 
 def _resolve_allowed_tools(tool_prefs: dict) -> set[str]:
@@ -184,13 +188,163 @@ def _preview_tool_result(result: str, limit: int = TOOL_RESULT_PREVIEW_LIMIT) ->
     return clean[:limit] + "\n... (truncated)"
 
 
+def _is_retrieval_tool(tool_name: str) -> bool:
+    return tool_name in RETRIEVAL_TOOLS
+
+
+def _extract_sources_from_web_search(result: str) -> list[dict]:
+    block_pattern = re.compile(
+        r"\d+\.\s*(.+?)\n\s*URL:\s*(https?://[^\s]+)\n\s*Snippet:\s*([\s\S]*?)(?=\n\d+\.\s|\s*$)",
+        re.IGNORECASE,
+    )
+    sources: list[dict] = []
+
+    for match in block_pattern.finditer(result or ""):
+        title = (match.group(1) or "").strip() or "Search result"
+        url = (match.group(2) or "").strip()
+        snippet = (match.group(3) or "").strip()
+        if not url.startswith("http"):
+            continue
+        sources.append(
+            {
+                "title": title,
+                "url": url,
+                "snippet": snippet,
+                "via": "web_search",
+            }
+        )
+
+    if sources:
+        return sources[:8]
+
+    fallback: list[dict] = []
+    seen = set()
+    for url in URL_PATTERN.findall(result or ""):
+        clean = url.strip().rstrip(".,;:!?")
+        if clean in seen or not clean.startswith("http"):
+            continue
+        seen.add(clean)
+        fallback.append(
+            {
+                "title": clean,
+                "url": clean,
+                "snippet": "",
+                "via": "web_search",
+            }
+        )
+        if len(fallback) >= 8:
+            break
+    return fallback
+
+
+def _extract_sources_from_web_fetch(result: str) -> list[dict]:
+    first_line = (result or "").split("\n", 1)[0]
+    header_match = re.search(r"\[\d+\]\s+(https?://[^\s]+)\s+\(([^)]+)\)", first_line)
+    if header_match:
+        return [
+            {
+                "title": header_match.group(1),
+                "url": header_match.group(1),
+                "snippet": f"Fetched content ({header_match.group(2)})",
+                "via": "web_fetch",
+            }
+        ]
+
+    url_match = URL_PATTERN.search(result or "")
+    if not url_match:
+        return []
+    url = url_match.group(1).rstrip(".,;:!?")
+    return [
+        {
+            "title": url,
+            "url": url,
+            "snippet": "",
+            "via": "web_fetch",
+        }
+    ]
+
+
+def _extract_sources_from_tool_result(tool_name: str, result: str) -> list[dict]:
+    if tool_name == "web_search":
+        return _extract_sources_from_web_search(result)
+    if tool_name == "web_fetch":
+        return _extract_sources_from_web_fetch(result)
+    return []
+
+
 # ── Core streaming loop (fully async, no threads) ───────────────────────
 FLUSH_INTERVAL = 0.05  # seconds — batch deltas into ~50 ms chunks
+FAST_CONTEXT_MESSAGES = 18
+REASONING_CONTEXT_MESSAGES = 32
+FAST_MAX_OUTPUT_TOKENS = 768
+REASONING_MAX_OUTPUT_TOKENS = 2048
+
+
+def _build_context_window(messages: list[dict], speed_mode: str) -> list[dict]:
+    if not messages:
+        return []
+
+    max_context = FAST_CONTEXT_MESSAGES if speed_mode == "fast" else REASONING_CONTEXT_MESSAGES
+    if max_context <= 0:
+        return messages
+
+    has_system = messages[0].get("role") == "system"
+    if has_system:
+        tail = messages[1:]
+        if len(tail) <= max_context:
+            return messages
+        return [messages[0], *tail[-max_context:]]
+
+    if len(messages) <= max_context:
+        return messages
+    return messages[-max_context:]
+
+
+def _resolve_max_output_tokens(config_max_tokens: int, speed_mode: str) -> int:
+    cap = FAST_MAX_OUTPUT_TOKENS if speed_mode == "fast" else REASONING_MAX_OUTPUT_TOKENS
+    return max(128, min(config_max_tokens, cap))
+
+def _extract_text_from_url(url: str) -> tuple[str, list[str]]:
+    if "/blob/maxxie/" in url and url.lower().endswith(".pdf"):
+        filename = url.split("/")[-1]
+        try:
+            from server.database import SessionLocal
+            from server.models import StoredFile
+            import pypdf
+            import io
+            import base64
+            db = SessionLocal()
+            try:
+                file_record = db.query(StoredFile).filter(StoredFile.filename == filename).first()
+                if not file_record or not file_record.data:
+                    return "", []
+                pdf_data = file_record.data
+            finally:
+                db.close()
+            
+            reader = pypdf.PdfReader(io.BytesIO(pdf_data))
+            text = ""
+            images = []
+            for page in reader.pages:
+                extracted = page.extract_text()
+                if extracted:
+                    text += extracted + "\n"
+                for img in page.images:
+                    if len(images) < 8:
+                        ext = img.name.split(".")[-1].lower() if "." in img.name else "png"
+                        if ext == "jpg": ext = "jpeg"
+                        b64 = base64.b64encode(img.data).decode("utf-8")
+                        images.append(f"data:image/{ext};base64,{b64}")
+            return text, images
+        except Exception as e:
+            logger.warning(f"Error extracting PDF {url}: {e}")
+    return "", []
 
 async def _run_agent_stream_async(
     agent,
     user_input: str,
     file_urls: list[str],
+    speed_mode: str,
     show_internal_steps: bool,
     allowed_tools: set[str],
 ):
@@ -204,6 +358,15 @@ async def _run_agent_stream_async(
             if any(ext in url.lower() for ext in [".jpg", ".jpeg", ".png", ".gif", ".webp"]):
                 content_list.append({"type": "text", "text": f"[User uploaded image: {url}]"})
                 content_list.append({"type": "image_url", "image_url": {"url": url}})
+            elif url.lower().endswith(".pdf"):
+                extracted_text, extracted_images = _extract_text_from_url(url)
+                if extracted_text:
+                    content_list.append({"type": "text", "text": f"Attached PDF ({url}) contents:\n{extracted_text}"})
+                for b64_img in extracted_images:
+                    content_list.append({"type": "text", "text": f"[PDF extracted image from {url}]"})
+                    content_list.append({"type": "image_url", "image_url": {"url": b64_img}})
+                if not extracted_text and not extracted_images:
+                    content_list.append({"type": "text", "text": f"Attached file: {url} (failed to extract text)"})
             else:
                 content_list.append({"type": "text", "text": f"Attached file: {url}"})
         message_obj = {"role": "user", "content": content_list, "file_urls": file_urls}
@@ -214,14 +377,15 @@ async def _run_agent_stream_async(
 
     # ── Agentic loop ─────────────────────────────────────────────
     for _ in range(agent.config.max_iterations):
-        input_tokens = agent.tracker.count_messages(agent.messages)
+        model_messages = _build_context_window(agent.messages, speed_mode)
+        input_tokens = agent.tracker.count_messages(model_messages)
         try:
             # Native async streaming — no threads, no blocking
             response = await client.chat.completions.create(
                 model=agent.config.model,
-                messages=agent.messages,
+                messages=model_messages,
                 temperature=agent.config.temperature,
-                max_tokens=agent.config.max_tokens,
+                max_tokens=_resolve_max_output_tokens(agent.config.max_tokens, speed_mode),
                 stream=True,
             )
 
@@ -310,6 +474,28 @@ async def _run_agent_stream_async(
                 call = call["function"]
             fn_name = fn_name or "unknown_tool"
             fn_args = call.get("arguments", call.get("parameters", {}))
+            if isinstance(fn_args, str):
+                try:
+                    fn_args = json.loads(fn_args)
+                except Exception:
+                    fn_args = {"raw": fn_args}
+            if not isinstance(fn_args, dict):
+                fn_args = {}
+
+            if show_internal_steps and _is_retrieval_tool(fn_name):
+                yield _event(
+                    {
+                        "type": "thinking",
+                        "content": "I should retrieve reliable sources before finalizing the answer.",
+                    }
+                )
+                if fn_name == "web_search":
+                    query = str(fn_args.get("query", "")).strip()
+                    retrieval_text = f"Searching the web for: {query}" if query else "Searching the web for relevant sources..."
+                else:
+                    url = str(fn_args.get("url", "")).strip()
+                    retrieval_text = f"Reading source: {url}" if url else "Reading a source document..."
+                yield _event({"type": "retrieval", "content": retrieval_text})
 
             tool_call_payload = {"type": "tool_call", "name": fn_name}
             if show_internal_steps:
@@ -327,7 +513,19 @@ async def _run_agent_stream_async(
 
             tool_result_payload = {"type": "tool_result", "name": fn_name}
             tool_result_payload["result"] = result if show_internal_steps else _preview_tool_result(result)
+            sources = _extract_sources_from_tool_result(fn_name, result)
+            if sources:
+                tool_result_payload["sources"] = sources
             yield _event(tool_result_payload)
+            if show_internal_steps and _is_retrieval_tool(fn_name):
+                if sources:
+                    yield _event(
+                        {
+                            "type": "retrieval",
+                            "content": f"Collected {len(sources)} source{'s' if len(sources) != 1 else ''}.",
+                        }
+                    )
+                yield _event({"type": "thinking", "content": "Now I will synthesize the retrieved information."})
 
             results.append(f"[Tool: {fn_name}] Result:\n{result}")
 

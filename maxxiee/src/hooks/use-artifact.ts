@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import useSWR from "swr";
 import type { UIArtifact } from "@/components/chat/artifact";
 
@@ -18,22 +18,13 @@ export const initialArtifactData: UIArtifact = {
     height: 0,
   },
 };
-  
-export interface ArtifactContextType {
-  artifact: UIArtifact;
-  setArtifact: (
-    updaterFn: UIArtifact | ((currentArtifact: UIArtifact) => UIArtifact)
-  ) => void;
-  metadata: any;
-  setMetadata: (metadata: any) => void;
-}
-
-export const ArtifactContext = createContext<ArtifactContextType | undefined>(
-  undefined
-);
 
 type Selector<T> = (state: UIArtifact) => T;
 
+/**
+ * Select a derived value from the artifact state.
+ * Uses SWR as a lightweight global store (no fetcher).
+ */
 export function useArtifactSelector<Selected>(selector: Selector<Selected>) {
   const { data: localArtifact } = useSWR<UIArtifact>("artifact", null, {
     fallbackData: initialArtifactData,
@@ -49,6 +40,11 @@ export function useArtifactSelector<Selected>(selector: Selector<Selected>) {
   return selectedValue;
 }
 
+/**
+ * Global artifact state hook.
+ * Uses SWR as a lightweight global store (null fetcher = local-only state).
+ * Works without any provider — state is shared via SWR's global cache.
+ */
 export function useArtifact() {
   const { data: localArtifact, mutate: setLocalArtifact } = useSWR<UIArtifact>(
     "artifact",

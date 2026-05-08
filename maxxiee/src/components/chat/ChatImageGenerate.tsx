@@ -77,7 +77,7 @@ export default function ChatImageGenerate() {
     const { data: agentSessions = [] } = useQuery({
         queryKey: ['agent-sessions'],
         queryFn: () => maxxieApi.listSessions(),
-        refetchInterval: 5_000,
+        refetchInterval: 60_000,
     });
 
     const agentConversations: Conversation[] = agentSessions.map(s => ({
@@ -133,11 +133,29 @@ export default function ChatImageGenerate() {
                 const msg = historyData.history[i];
                 const next = historyData.history[i + 1];
                 if (msg.role === 'user' && next?.role === 'assistant') {
+                    let nextContent = '';
+                    if (typeof next.content === 'string') {
+                        nextContent = next.content;
+                    } else if (Array.isArray(next.content)) {
+                        nextContent = next.content.filter((item: any) => item.type === 'text' && item.text).map((item: any) => item.text).join('\n');
+                    } else {
+                        nextContent = JSON.stringify(next.content);
+                    }
+
+                    let msgContent = '';
+                    if (typeof msg.content === 'string') {
+                        msgContent = msg.content;
+                    } else if (Array.isArray(msg.content)) {
+                        msgContent = msg.content.filter((item: any) => item.type === 'text' && item.text).map((item: any) => item.text).join('\n');
+                    } else {
+                        msgContent = JSON.stringify(msg.content);
+                    }
+
                     historyImages.push({
                         id: `hist-${i}`,
                         url: next.file_urls?.[0] || '',
-                        prompt: next.content.replace('Generated image for: ', ''),
-                        originalPrompt: msg.content,
+                        prompt: nextContent.replace('Generated image for: ', ''),
+                        originalPrompt: msgContent,
                         status: 'done',
                         progress: 100,
                         stage: msg.file_urls?.[0] ? 'Referenced Image' : undefined

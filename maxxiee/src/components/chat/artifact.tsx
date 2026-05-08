@@ -11,6 +11,7 @@ import { codeArtifact } from "@/artifacts/code/client";
 import { imageArtifact } from "@/artifacts/image/client";
 import { sheetArtifact } from "@/artifacts/sheet/client";
 import { textArtifact } from "@/artifacts/text/client";
+import { pdfArtifact } from "@/artifacts/pdf/pdf_opener";
 import { useArtifact } from "@/hooks/use-artifact";
 import { ArtifactCloseButton } from "./artifact-close-button";
 import { ArtifactActions } from "./artifact-actions";
@@ -21,6 +22,7 @@ export const artifactDefinitions = [
   codeArtifact,
   imageArtifact,
   sheetArtifact,
+  pdfArtifact,
 ];
 
 export type ArtifactKind = (typeof artifactDefinitions)[number]["kind"];
@@ -57,11 +59,20 @@ function PureArtifactPanel() {
   const artifactContentRef = useRef<HTMLDivElement>(null);
   const userScrolledArtifact = useRef(false);
 
+  const { width: windowWidth, height: windowHeight } = useWindowSize();
+  const isMobile = windowWidth ? windowWidth < 768 : false;
+
+  const isCurrentVersion =
+    versions.length > 0 ? currentVersionIndex === versions.length - 1 : true;
+
+  const artifactDefinition = artifactDefinitions.find(
+    (d) => d.kind === artifact.kind
+  );
+
   // Track content versions locally
   useEffect(() => {
     if (artifact.status === "idle" && artifact.content && artifact.documentId !== "init") {
       setVersions((prev) => {
-        // Only add if content actually changed from last version
         if (prev.length > 0 && prev[prev.length - 1].content === artifact.content) {
           return prev;
         }
@@ -83,6 +94,16 @@ function PureArtifactPanel() {
     if (!el) return;
     el.scrollTo({ top: el.scrollHeight });
   }, [artifact.status, artifact.content]);
+
+  // Initialize artifact metadata — moved before early returns to comply with Rules of Hooks
+  useEffect(() => {
+    if (artifactDefinition && artifact.documentId !== "init" && artifactDefinition.initialize) {
+      artifactDefinition.initialize({
+        documentId: artifact.documentId,
+        setMetadata,
+      });
+    }
+  }, [artifact.documentId, artifactDefinition, setMetadata]);
 
   const saveContent = useCallback(
     (updatedContent: string, _debounce: boolean) => {
@@ -112,29 +133,10 @@ function PureArtifactPanel() {
     }
   };
 
-  const { width: windowWidth, height: windowHeight } = useWindowSize();
-  const isMobile = windowWidth ? windowWidth < 768 : false;
-
-  const isCurrentVersion =
-    versions.length > 0 ? currentVersionIndex === versions.length - 1 : true;
-
-  const artifactDefinition = artifactDefinitions.find(
-    (d) => d.kind === artifact.kind
-  );
+  // ─── Early returns — all hooks are above this point ──────────────────
 
   if (!artifactDefinition) return null;
 
-  // Initialize artifact metadata
-  useEffect(() => {
-    if (artifact.documentId !== "init" && artifactDefinition.initialize) {
-      artifactDefinition.initialize({
-        documentId: artifact.documentId,
-        setMetadata,
-      });
-    }
-  }, [artifact.documentId, artifactDefinition, setMetadata]);
-
-  // Don't render if not visible
   if (!artifact.isVisible) {
     if (isMobile) return null;
     return (
@@ -145,10 +147,13 @@ function PureArtifactPanel() {
     );
   }
 
+  // Assign to uppercase variable for valid JSX component usage
+  const ArtifactContent = artifactDefinition.content;
+
   const artifactPanel = (
     <>
       {/* Header bar */}
-      <div className="flex h-[3.5rem] shrink-0 items-center justify-between border-b border-border/50 px-4 bg-background/80 backdrop-blur-sm">
+      <div className="flex h-[3.5rem] shrink-0 items-center justify-between border-b border-border/40 px-4 bg-background/80 backdrop-blur-xl">
         <div className="flex items-center gap-3">
           <ArtifactCloseButton />
           <div className="flex flex-col gap-0.5">
@@ -171,7 +176,9 @@ function PureArtifactPanel() {
                       ? "Spreadsheet"
                       : artifact.kind === "image"
                         ? "Image"
-                        : "Document"}
+                        : artifact.kind === "pdf"
+                          ? "PDF Document"
+                          : "Document"}
                 </div>
               )}
               {versions.length > 1 && (
@@ -207,7 +214,7 @@ function PureArtifactPanel() {
         }}
         ref={artifactContentRef}
       >
-        <artifactDefinition.content
+        <ArtifactContent
           content={
             isCurrentVersion
               ? artifact.content
@@ -267,7 +274,7 @@ function PureArtifactPanel() {
       animate={{ width: "55%", opacity: 1 }}
       exit={{ width: 0, opacity: 0 }}
       transition={{ type: "spring", stiffness: 300, damping: 30 }}
-      className="flex h-dvh shrink-0 flex-col overflow-hidden border-l border-border/50 bg-background"
+      className="flex h-dvh shrink-0 flex-col overflow-hidden border-l border-border/40 bg-background"
       data-testid="artifact-panel"
     >
       {artifactPanel}

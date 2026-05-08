@@ -10,9 +10,10 @@ import {
   TooltipProvider,
 } from "@/components/ui/tooltip";
 import { useFileScanner } from '@/hooks/useFileScanner';
-import { ArrowUp, BrainCog, FileText, Paperclip, X, Zap, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BrainCog, FileText, Paperclip, X, Zap, Square, type LucideIcon } from 'lucide-react';
 import React, { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { toast } from "sonner";
+import { useArtifact } from '@/hooks/use-artifact';
 
 
 
@@ -40,9 +41,10 @@ interface ChatInputProps {
   onSend: (text: string, fileUrls: string[], speedMode: string) => void;
   isLoading: boolean;
   emptyState?: boolean;
+  onStop?: () => void;
 }
 
-export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputProps) {
+export default function ChatInput({ onSend, isLoading, emptyState, onStop }: ChatInputProps) {
   const { models, activeModelId, setActiveModelId } = useModel();
   const [text, setText] = useLocalStorage('chat-input-text', '');
   const [files, setFiles] = useState<UploadedFile[]>([]);
@@ -58,6 +60,9 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
 
   const currentMode = SPEED_MODES.find(m => m.id === speedMode)!;
   const { scanFiles, isScanning } = useFileScanner();
+
+  let artifactCtx: ReturnType<typeof useArtifact> | null = null;
+  try { artifactCtx = useArtifact(); } catch { /* Ignore if no provider */ }
 
   // Stable autofocus: runs once on mount, no external deps
   useEffect(() => {
@@ -205,7 +210,7 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
   };
 
   return (
-    <div className="w-full max-w-3xl mx-auto px-4 pb-6 transition-all duration-500">
+    <div className="w-full max-w-3xl mx-auto px-4 pb-2 transition-all duration-500">
       {/* Suggested Actions */}
       {emptyState && (
         <div className="mb-6 animate-in fade-in slide-in-from-bottom-4 duration-700 delay-150">
@@ -217,7 +222,7 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
         {/* Multi-layered Glow effect */}
         <div className="absolute -inset-1 bg-gradient-to-r from-primary/10 via-primary/5 to-transparent rounded-[22px] blur-xl opacity-0 group-focus-within:opacity-100 transition-opacity duration-1000"></div>
 
-        <div className="relative border border-border/60 hover:border-primary/30 backdrop-blur-xl rounded-[20px] bg-card/60 shadow-[0_8px_30px_rgb(0,0,0,0.04)] transition-[border-color,box-shadow,background-color] duration-300 focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10 focus-within:shadow-[0_8px_30px_rgba(0,0,0,0.08)] outline-none">
+        <div className="relative border border-border/60 hover:border-primary/30 backdrop-blur-xl rounded-[20px] bg-card/60 transition-[border-color,box-shadow,background-color] duration-300 focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10 outline-none">
 
           {/* File Previews */}
           {files.length > 0 && (
@@ -227,7 +232,17 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
                 const isPdf = /\.(pdf)$/i.test(file.name) || file.url.includes('pdf');
 
                 const handleFileClick = () => {
-                  if (isImage || isPdf) {
+                  if (isPdf && artifactCtx) {
+                    artifactCtx.setArtifact({
+                      documentId: `pdf-${Date.now()}`,
+                      title: file.name,
+                      kind: "pdf" as any,
+                      content: file.url,
+                      isVisible: true,
+                      status: "idle",
+                      boundingBox: { top: 0, left: 0, width: 0, height: 0 },
+                    });
+                  } else if (isImage || isPdf) {
                     window.open(file.url, '_blank');
                   } else {
                     const a = document.createElement('a');
@@ -320,10 +335,10 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            placeholder={emptyState ? 'Ask Maxxie anything...' : 'Message Maxxie...'}
+            placeholder={emptyState ? 'Ask Maxxie anything...' : 'Reply Maxxie...'}
             rows={1}
             autoFocus
-            className={`w-full resize-none bg-transparent px-4 ${files.length > 0 ? 'pt-3' : 'pt-[18px]'} pb-14 text-[15px] font-medium text-foreground placeholder:text-muted-foreground/40 focus:outline-none leading-[1.6] scrollbar-none overflow-hidden`}
+            className={`w-full resize-none bg-transparent px-4 ${files.length > 0 ? 'pt-3' : 'pt-[18px]'} pb-14 text-[12px] font-medium text-foreground placeholder:text-muted-foreground/40 focus:outline-none leading-[1.6] scrollbar-none overflow-hidden`}
             style={{ minHeight: '60px', maxHeight: '180px' }}
           />
 
@@ -365,7 +380,7 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
                       <DropdownMenuTrigger asChild>
                         <button type="button" className="flex items-center gap-1.5 text-[11px] font-bold text-foreground/60 hover:text-primary transition-all px-2.5 py-2 rounded-xl hover:bg-muted/50 border border-transparent hover:border-border/30 active:scale-95 focus:outline-none">
                           <currentMode.icon className="w-3.5 h-3.5 text-primary/80" />
-                          <span className="uppercase tracking-wider">{currentMode.label}</span>
+                          <span className="">{currentMode.label}</span>
                         </button>
                       </DropdownMenuTrigger>
                     </TooltipTrigger>
@@ -392,18 +407,30 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
-                      onClick={handleSend}
-                      disabled={(!text.trim() && files.length === 0) || isLoading}
-                      className={`p-2 rounded-xl transition-all duration-300 ${text.trim() || files.length > 0
-                          ? 'bg-primary text-primary-foreground shadow-lg shadow-primary/20 hover:shadow-primary/30 hover:scale-105 active:scale-95'
+                    {isLoading ? (
+                      <button
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onStop?.();
+                        }}
+                        className="p-2 rounded-xl transition-all duration-300 bg-destructive/90 text-destructive-foreground hover:bg-destructive hover:scale-105 active:scale-95 shadow-lg shadow-destructive/20"
+                      >
+                        <Square className="w-4 h-4 fill-current" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={handleSend}
+                        disabled={!text.trim() && files.length === 0}
+                        className={`p-2 rounded-xl transition-all duration-300 ${text.trim() || files.length > 0
+                          ? 'bg-primary text-primary-foreground hover:scale-105 active:scale-95'
                           : 'bg-muted/50 text-muted-foreground/20 cursor-not-allowed'
-                        }`}
-                    >
-                      <ArrowUp className="w-4 h-4 stroke-[3]" />
-                    </button>
+                          }`}
+                      >
+                        <ArrowUp className="w-4 h-4 stroke-[3]" />
+                      </button>
+                    )}
                   </TooltipTrigger>
-                  <TooltipContent side="top" className="z-[100]">Send message</TooltipContent>
+                  <TooltipContent side="top" className="z-[100]">{isLoading ? "Stop generating" : "Send message"}</TooltipContent>
                 </Tooltip>
               </TooltipProvider>
             </div>
@@ -411,7 +438,7 @@ export default function ChatInput({ onSend, isLoading, emptyState }: ChatInputPr
         </div>
       </div>
 
-      <p className="text-center text-[10px] text-muted-foreground/40 mt-4 tracking-widest uppercase font-bold">
+      <p className="text-center text-[10px] text-muted-foreground/40 mt-4">
         Maxxie AI can make <span className="text-destructive/60 cursor-pointer hover:text-destructive transition-colors underline decoration-dotted underline-offset-2">Mistakes</span>
       </p>
     </div>

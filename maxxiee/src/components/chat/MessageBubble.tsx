@@ -1,24 +1,39 @@
-import React, { useCallback, useState } from 'react';
-import { useArtifact } from '@/hooks/use-artifact';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import {
-  Copy, Download, Globe, FileText, RefreshCw, Sparkles,
-  ChevronDown, ChevronRight, Folder, FolderOpen, Terminal,
-  Brain, File as FileIcon, Wrench, CheckCircle2,
-  Info, Maximize2, type LucideIcon,
-} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { toast } from 'sonner';
 import {
   Collapsible, CollapsibleContent, CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import { useArtifact } from '@/hooks/use-artifact';
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
-  DropdownMenuLabel, DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu';
+  Brain,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  File as FileIcon,
+  FileText,
+  Folder, FolderOpen,
+  Globe,
+  Info, Maximize2,
+  Pencil,
+  RefreshCw,
+  Terminal,
+  ThumbsDown,
+  ThumbsUp,
+  Volume2, VolumeX,
+  Wrench,
+  Check, X, Send, Download
+} from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { toast } from 'sonner';
 
-import { useModel, ModelIcon } from '@/providers/ModelProvider';
+import {
+  dedupeSources,
+  extractReferencesFromText,
+  sourceDomain,
+  type SourceReference,
+} from '@/lib/sources';
+import { useModel } from '@/providers/ModelProvider';
 
 // ─── Tool call icons ────────────────────────────────────────────────────────
 
@@ -28,6 +43,8 @@ const TOOL_ICONS: Record<string, string> = {
   sandbox_exec: '🔒', sandbox_install: '📦', sandbox_python: '🐍',
   vision_analyze: '👁️', tree: '🌳',
 };
+
+// console.log(speechSynthesis.getVoices())
 
 // ─── Thinking Accordion (Claude-style) ──────────────────────────────────────
 
@@ -101,34 +118,53 @@ function ToolCallBubble({ name, args }: { name: string; args?: Record<string, un
 
 // ─── Tool Result Bubble ─────────────────────────────────────────────────────
 
-function ToolResultBubble({ name, result }: { name: string; result: string }) {
+function ToolResultBubble({
+  name,
+  result,
+  sources,
+  onOpenSourcesArtifact,
+}: {
+  name: string;
+  result: string;
+  sources?: SourceReference[];
+  onOpenSourcesArtifact?: (sources: SourceReference[]) => void;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const preview = result.length > 200 ? result.slice(0, 150) + '...' : result;
   const isLong = result.length > 200;
 
   return (
-    <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <CollapsibleTrigger asChild>
-        <button className="flex items-center gap-2 py-1.5 px-3 rounded border border-border bg-muted/20 hover:bg-muted/40 transition-all w-full opacity-80">
-          <CheckCircle2 className="w-3 h-3 text-muted-foreground" />
-          <span className="text-xs font-medium text-foreground/80">{name || 'Tool'} completed</span>
-          <div className="flex-1" />
-          {isLong && (
-            <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
-          )}
-        </button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <pre className="mt-1 p-3 rounded-lg bg-muted/30 text-[11px] font-mono text-muted-foreground overflow-x-auto max-h-48 whitespace-pre-wrap border border-border">
-          {result}
-        </pre>
-      </CollapsibleContent>
-      {!isOpen && isLong && (
-        <pre className="px-3 py-1.5 text-[10px] font-mono text-muted-foreground/60 truncate">
-          {preview}
-        </pre>
+    <div>
+      <Collapsible open={isOpen} onOpenChange={setIsOpen}>
+        <CollapsibleTrigger asChild>
+          <button className="flex items-center gap-2 py-1.5 px-3 rounded border border-border bg-muted/20 hover:bg-muted/40 transition-all w-full opacity-80">
+            <CheckCircle2 className="w-3 h-3 text-muted-foreground" />
+            <span className="text-xs font-medium text-foreground/80">{name || 'Tool'} completed</span>
+            <div className="flex-1" />
+            {isLong && (
+              <ChevronDown className={`w-3 h-3 text-muted-foreground transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} />
+            )}
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <pre className="mt-1 p-3 rounded-lg bg-muted/30 text-[11px] font-mono text-muted-foreground overflow-x-auto max-h-48 whitespace-pre-wrap border border-border">
+            {result}
+          </pre>
+        </CollapsibleContent>
+        {!isOpen && isLong && (
+          <pre className="px-3 py-1.5 text-[10px] font-mono text-muted-foreground/60 truncate">
+            {preview}
+          </pre>
+        )}
+      </Collapsible>
+
+      {sources && sources.length > 0 && (
+        <SourceCards
+          onOpenArtifact={onOpenSourcesArtifact}
+          sources={sources}
+        />
       )}
-    </Collapsible>
+    </div>
   );
 }
 
@@ -139,6 +175,57 @@ function InfoBubble({ content }: { content: string }) {
     <div className="flex items-start gap-2 py-2 px-3 rounded bg-accent/40">
       <Info className="w-3.5 h-3.5 text-muted-foreground mt-0.5 shrink-0" />
       <span className="text-xs text-muted-foreground whitespace-pre-wrap">{content}</span>
+    </div>
+  );
+}
+
+function SourceCards({
+  sources,
+  onOpenArtifact,
+}: {
+  sources: SourceReference[];
+  onOpenArtifact?: (sources: SourceReference[]) => void;
+}) {
+  return (
+    <div className="mt-3 rounded-xl border border-border/60 p-2">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-[11px] font-semibold  text-muted-foreground">
+          Sources
+        </span>
+        {onOpenArtifact && (
+          <button
+            className="text-[11px] text-primary hover:underline"
+            onClick={() => onOpenArtifact(sources)}
+            type="button"
+          >
+            Open in artifact
+          </button>
+        )}
+      </div>
+      <div className="space-y-2">
+        {sources.map((source, index) => (
+          <a
+            className="block rounded-md border border-primary/20 bg-background/70 px-2.5 py-2 hover:bg-background"
+            href={source.url}
+            key={`${source.url}-${index}`}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            <div className="line-clamp-1 text-[12px] font-medium text-foreground">
+              {source.title}
+            </div>
+            <div className="mt-0.5 flex items-center gap-2 text-[10px] text-muted-foreground">
+              <Globe className="h-3 w-3" />
+              <span>{sourceDomain(source.url)}</span>
+            </div>
+            {source.snippet && (
+              <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+                {source.snippet}
+              </p>
+            )}
+          </a>
+        ))}
+      </div>
     </div>
   );
 }
@@ -213,6 +300,35 @@ function FilePreview({ url }: { url: string }) {
   );
 }
 
+// ─── Assistant Image ────────────────────────────────────────────────────────
+
+function AssistantImage({ url }: { url: string }) {
+  const handleDownload = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = url.split('/').pop() || 'generated_image';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  };
+
+  return (
+    <div className="relative group rounded-xl overflow-hidden max-w-sm border border-border shadow-sm my-1">
+      <img src={url} alt="Generated image" className="w-full h-auto object-cover" />
+      <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+        <button
+          onClick={handleDownload}
+          className="p-1.5 bg-background/80 hover:bg-background backdrop-blur rounded-md shadow-sm border border-border/50 text-foreground transition-colors"
+          title="Download image"
+        >
+          <Download className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ─── Content Parser ─────────────────────────────────────────────────────────
 
 function parseMessageContent(content: string) {
@@ -239,7 +355,7 @@ function parseMessageContent(content: string) {
       }
       parts.push({ type: 'tool_call', content: match[5], title: toolName, parsedJson });
     } else if (match[6]) {
-       parts.push({ type: 'tool_result', content: match[7].trim() });
+      parts.push({ type: 'tool_result', content: match[7].trim() });
     } else if (match[8]) {
       parts.push({ type: 'directory', title: match[9], itemsStr: match[10], content: match[0] });
     } else if (match[11]) {
@@ -253,22 +369,6 @@ function parseMessageContent(content: string) {
   }
 
   return parts;
-}
-
-function extractReferences(content: string): string[] {
-  const urlRegex = /(https?:\/\/[^\s<>"')\]]+)/g;
-  const out = new Set<string>();
-  let match;
-  while ((match = urlRegex.exec(content)) !== null) {
-    const raw = match[1].replace(/[.,;:!?]+$/, '');
-    if (!raw) continue;
-    if (raw.length > 140) continue;
-    if (raw.includes('<') || raw.includes('>')) continue;
-    if (raw.includes('javascript:')) continue;
-    out.add(raw);
-    if (out.size >= 5) break;
-  }
-  return Array.from(out);
 }
 
 // ─── Markdown Renderer ──────────────────────────────────────────────────────
@@ -295,9 +395,10 @@ function MarkdownContent({ content }: { content: string }) {
       remarkPlugins={[remarkGfm]}
       className="text-sm prose prose-sm prose-slate dark:prose-invert max-w-none [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 prose-headings:text-foreground prose-p:text-foreground prose-strong:text-foreground prose-code:text-primary prose-pre:bg-muted"
       components={{
-        code: ({ inline, className, children, ...props }: any) => {
+        code: ({ className, children, node, ...props }: any) => {
           const match = /language-(\w+)/.exec(className || '');
-          if (!inline && match) {
+          const isBlock = String(children).includes('\n');
+          if (isBlock && match) {
             const codeStr = String(children).replace(/\n$/, '');
             return (
               <div className="my-3 group/code">
@@ -323,7 +424,7 @@ function MarkdownContent({ content }: { content: string }) {
               </div>
             );
           }
-          if (!inline) {
+          if (isBlock) {
             return (
               <pre className="my-3 bg-muted rounded-lg p-4 overflow-x-auto">
                 <code className="text-[13px] font-mono" {...props}>{children}</code>
@@ -369,8 +470,6 @@ function MarkdownContent({ content }: { content: string }) {
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-import { type AgentModel } from '@/api/maxxieAgent';
-
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -381,21 +480,54 @@ export interface ChatMessage {
   _toolName?: string;
   _toolArgs?: Record<string, unknown>;
   _isStreaming?: boolean;
+  _sources?: SourceReference[];
+  _cached?: boolean;
 }
 
 interface MessageBubbleProps {
   message: ChatMessage;
   onRegenerate?: () => void;
+  onEditMessage?: (originalMessage: ChatMessage, newContent: string, regenerate: boolean) => void;
 }
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 
-export default function MessageBubble({ message, onRegenerate }: MessageBubbleProps) {
+export default function MessageBubble({ message, onRegenerate, onEditMessage }: MessageBubbleProps) {
   const { models, activeModelId, setActiveModelId } = useModel();
+  let artifactCtx: ReturnType<typeof useArtifact> | null = null;
+  try { artifactCtx = useArtifact(); } catch { /* ArtifactProvider may not be present */ }
+
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState(message.content);
+  const editTextareaRef = useRef<HTMLTextAreaElement>(null);
   const isUser = message.role === 'user';
   const agentType = message._agentType || message.role;
   const modelName = models.find(m => m.id === activeModelId)?.name || '';
-  const references = message._agentType === 'assistant' ? extractReferences(message.content) : [];
+  const inlineSources = message._agentType === 'assistant'
+    ? extractReferencesFromText(message.content, 8)
+    : [];
+  const references = dedupeSources([...(message._sources || []), ...inlineSources], 10);
+
+  const openSourcesArtifact = useCallback((sources: SourceReference[]) => {
+    if (!artifactCtx || !sources.length) return;
+    const markdown = sources
+      .map((source, index) => {
+        const snippet = source.snippet ? `\n\n${source.snippet}` : '';
+        return `### ${index + 1}. ${source.title}\n- URL: ${source.url}\n- Domain: ${sourceDomain(source.url)}${snippet}`;
+      })
+      .join('\n\n');
+
+    artifactCtx.setArtifact({
+      documentId: `sources-${Date.now()}`,
+      title: 'Retrieved Sources',
+      kind: 'text',
+      content: markdown,
+      isVisible: true,
+      status: 'idle',
+      boundingBox: { top: 0, left: 0, width: 0, height: 0 },
+    });
+  }, [artifactCtx]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(message.content);
@@ -422,6 +554,14 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
     );
   }
 
+  if (agentType === 'retrieval') {
+    return (
+      <div className="my-1">
+        <ThinkingAccordion content={message.content || 'Retrieving sources...'} isLive />
+      </div>
+    );
+  }
+
   // ── Tool Call bubble ───────────────────────────────────────────────────
   if (agentType === 'tool_call') {
     return (
@@ -435,7 +575,12 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
   if (agentType === 'tool_result') {
     return (
       <div className="my-1">
-        <ToolResultBubble name={message._toolName || ''} result={message.content} />
+        <ToolResultBubble
+          name={message._toolName || ''}
+          onOpenSourcesArtifact={openSourcesArtifact}
+          result={message.content}
+          sources={message._sources}
+        />
       </div>
     );
   }
@@ -447,20 +592,109 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
 
   // ── User message ───────────────────────────────────────────────────────
   if (isUser) {
+    const handleStartEdit = () => {
+      setEditText(message.content);
+      setIsEditing(true);
+      // Auto-focus textarea after render
+      setTimeout(() => editTextareaRef.current?.focus(), 50);
+    };
+
+    const handleCancelEdit = () => {
+      setIsEditing(false);
+      setEditText(message.content);
+    };
+
+    const handleSaveEdit = (shouldRegenerate: boolean) => {
+      const trimmed = editText.trim();
+      if (!trimmed) return;
+      setIsEditing(false);
+      if (trimmed !== message.content && onEditMessage) {
+        onEditMessage(message, trimmed, shouldRegenerate);
+      }
+    };
+
     return (
-      <div className="flex flex-col items-stretch gap-1">
-        {(message.file_urls?.length ?? 0) > 0 && (
-          <div className="flex flex-wrap gap-2 mb-1">
-            {message.file_urls!.map((url, i) => <FilePreview key={i} url={url} />)}
-          </div>
-        )}
-        <div className="group relative bg-muted/40 border border-border/50 rounded-lg px-5 py-3">
-          <p className="text-sm font-medium text-foreground leading-relaxed">{message.content}</p>
-          <div className="absolute top-2 right-2 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button onClick={handleCopy} className="p-1 rounded-md hover:bg-background/50 transition-colors text-muted-foreground">
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-          </div>
+      <div className="flex justify-end w-full">
+        <div className="flex flex-col items-end gap-1 max-w-[75%]">
+
+          {(message.file_urls?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-2 mb-1 justify-end">
+              {message.file_urls!.map((url, i) => (
+                <FilePreview key={i} url={url} />
+              ))}
+            </div>
+          )}
+
+          {/* Message Bubble / Edit Mode */}
+          {isEditing ? (
+            <div className="w-full min-w-[280px] flex flex-col gap-2">
+              <textarea
+                ref={editTextareaRef}
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') handleCancelEdit();
+                  if (e.key === 'Enter' && e.metaKey) handleSaveEdit(true);
+                }}
+                className="w-full rounded-xl border border-border bg-muted/30 px-4 py-3 text-sm text-foreground leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all"
+                rows={Math.min(Math.max(editText.split('\n').length, 2), 10)}
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  onClick={handleCancelEdit}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-muted-foreground hover:bg-muted transition-all"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Cancel
+                </button>
+                <button
+                  onClick={() => handleSaveEdit(false)}
+                  disabled={!editText.trim() || editText.trim() === message.content}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-muted hover:bg-muted/80 text-foreground transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Save
+                </button>
+                <button
+                  onClick={() => handleSaveEdit(true)}
+                  disabled={!editText.trim()}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-primary text-primary-foreground hover:bg-primary/90 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Save & Regenerate
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="relative bg-primary text-primary-foreground px-5 py-3 rounded-2xl shadow-sm">
+              {/* Clipped Bottom Right */}
+              <div className="absolute -bottom-1 right-0 w-4 h-4 bg-background rounded-tl-2xl" />
+              <p className="relative z-10 text-sm leading-relaxed whitespace-pre-wrap">
+                {message.content}
+              </p>
+            </div>
+          )}
+
+          {/* Actions (hidden during edit) */}
+          {!isEditing && (
+            <div className="flex items-center gap-1 pr-1">
+              <button
+                onClick={handleCopy}
+                title="Copy"
+                className="group p-1.5 rounded-lg hover:bg-muted transition-all"
+              >
+                <Copy className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground" />
+              </button>
+
+              <button
+                onClick={handleStartEdit}
+                title="Edit"
+                className="group p-1.5 rounded-lg hover:bg-muted transition-all"
+              >
+                <Pencil className="w-3.5 h-3.5 text-muted-foreground group-hover:text-foreground" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -471,12 +705,14 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
     <div className="flex flex-col items-start gap-1">
       {/* Avatar row */}
       <div className="flex items-center gap-1.5 mb-0.5 ml-0.5">
-        <div className="w-5 h-5 rounded-full bg-muted border border-border flex items-center justify-center">
-          <Terminal className="w-2.5 h-2.5 text-muted-foreground" />
-        </div>
         <span className="text-[12px] font-medium text-muted-foreground">
           Maxxie{modelName ? ` · ${modelName}` : ''}
         </span>
+        {message._cached && (
+          <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            cached
+          </span>
+        )}
         {message._isStreaming && (
           <span className="flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded bg-muted-foreground animate-pulse" />
@@ -488,7 +724,13 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
       <div className="max-w-[95%] px-0.5">
         {(message.file_urls?.length ?? 0) > 0 && (
           <div className="flex flex-wrap gap-2 mb-2">
-            {message.file_urls!.map((url, i) => <FilePreview key={i} url={url} />)}
+            {message.file_urls!.map((url, i) => {
+              const isImage = /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(url) || url?.includes('image');
+              if (isImage) {
+                return <AssistantImage key={i} url={url} />;
+              }
+              return <FilePreview key={i} url={url} />;
+            })}
           </div>
         )}
 
@@ -535,65 +777,73 @@ export default function MessageBubble({ message, onRegenerate }: MessageBubblePr
         })}
 
         {references.length > 0 && (
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {references.map((url, i) => (
-              <a
-                key={`${url}-${i}`}
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-[11px] rounded-md border border-border px-2 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40"
-              >
-                Reference {i + 1}
-              </a>
-            ))}
-          </div>
+          <SourceCards onOpenArtifact={openSourcesArtifact} sources={references} />
         )}
       </div>
 
       {/* Action buttons */}
       {!message._isStreaming && (
-        <div className="flex items-center gap-0.5 ml-0.5 mt-1">
-          <button onClick={handleCopy} title="Copy" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-            <Copy className="w-3.5 h-3.5" />
+        <div className="flex items-center gap-1 mt-2 rounded-xl bg-background/60 backdrop-blur px-2 py-1">
+          {/* Copy */}
+          <button
+            onClick={handleCopy}
+            title="Copy"
+            className="group p-2 rounded-lg hover:bg-muted transition-all duration-200"
+          >
+            <Copy className="w-4 h-4 text-muted-foreground group-hover:text-foreground" />
           </button>
-          <button onClick={handleDownload} title="Download" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-            <Download className="w-3.5 h-3.5" />
-          </button>
+
+          {/* Regenerate */}
           {onRegenerate && (
-            <button onClick={onRegenerate} title="Regenerate" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-              <RefreshCw className="w-3.5 h-3.5" />
+            <button
+              onClick={onRegenerate}
+              title="Regenerate"
+              className="group p-2 rounded-lg hover:bg-muted transition-all duration-200"
+            >
+              <RefreshCw className="w-4 h-4 text-muted-foreground group-hover:text-foreground group-hover:rotate-180 duration-500" />
             </button>
           )}
-          <button onClick={() => window.open(`https://google.com/search?q=${encodeURIComponent(message.content.slice(0, 100))}`, '_blank')} title="Search Web" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-            <Globe className="w-3.5 h-3.5" />
+
+          {/* Read Aloud / Stop */}
+          <button
+            onClick={() => {
+              if (isSpeaking) {
+                speechSynthesis.cancel();
+                setIsSpeaking(false);
+              } else {
+                const utterance = new SpeechSynthesisUtterance(message.content);
+                utterance.lang = "en-US";
+                utterance.onend = () => setIsSpeaking(false);
+                utterance.onerror = () => setIsSpeaking(false);
+                speechSynthesis.speak(utterance);
+                setIsSpeaking(true);
+              }
+            }}
+            title={isSpeaking ? "Stop reading" : "Read aloud"}
+            className="group p-2 rounded-lg hover:bg-muted transition-all duration-200"
+          >
+            {isSpeaking ? (
+              <VolumeX className="w-4 h-4 text-red-400 group-hover:text-red-500 animate-pulse" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-muted-foreground group-hover:text-foreground" />
+            )}
           </button>
-          {models.length > 0 && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button title="Try with a different model" className="p-1.5 rounded-md hover:bg-muted transition-colors text-muted-foreground hover:text-foreground">
-                  <Sparkles className="w-3.5 h-3.5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" className="w-52 rounded-xl shadow-lg p-1.5" sideOffset={8}>
-                <DropdownMenuLabel className="text-[11px] text-muted-foreground font-normal px-3 py-1.5">
-                  Try with a different model
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                {models.map((m) => (
-                  <DropdownMenuItem key={m.id} onClick={() => {
-                    setActiveModelId(m.id);
-                    onRegenerate?.();
-                  }} className="rounded-lg gap-3 py-2 text-[13px] cursor-pointer">
-                    <span className="w-4 h-4 flex items-center justify-center shrink-0">
-                      <ModelIcon name={m.name} />
-                    </span>
-                    {m.name}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+
+          {/* Like */}
+          <button
+            title="Like"
+            className="group p-2 rounded-lg hover:bg-muted transition-all duration-200"
+          >
+            <ThumbsUp className="w-4 h-4 text-muted-foreground group-hover:text-green-500" />
+          </button>
+
+          {/* Dislike */}
+          <button
+            title="Dislike"
+            className="group p-2 rounded-lg hover:bg-muted transition-all duration-200"
+          >
+            <ThumbsDown className="w-4 h-4 text-muted-foreground group-hover:text-red-500" />
+          </button>
         </div>
       )}
     </div>

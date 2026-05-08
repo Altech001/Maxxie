@@ -27,7 +27,7 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     maxxieApi.listModels().then(res => {
       setModels(res.models);
-      if (res.models.length > 0 && !activeModelId) {
+      if (res.models.length > 0 && !localStorage.getItem('maxxie_active_model')) {
         const defaultModel = res.models[0].id;
         setActiveModelId(defaultModel);
         localStorage.setItem('maxxie_active_model', defaultModel);
@@ -37,7 +37,7 @@ export function ModelProvider({ children }: { children: React.ReactNode }) {
       console.error('Failed to fetch models:', err);
       setIsLoading(false);
     });
-  }, [activeModelId]);
+  }, []);
 
   const handleSetActiveModel = (id: string) => {
     setActiveModelId(id);

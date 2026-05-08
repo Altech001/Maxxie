@@ -9,6 +9,7 @@ import Chat from '@/pages/Chat';
 import ChatImageGenerate from "./components/chat/ChatImageGenerate";
 import Agent from '@/pages/Agent';
 import Profile from '@/pages/Profile';
+import Slides from '@/pages/slides';
 import { ModelProvider } from '@/providers/ModelProvider';
 // Add page imports here
 
@@ -42,6 +43,7 @@ const AuthenticatedApp = () => {
       <Route path='/create' element={<ChatImageGenerate />} />
       <Route path='/agent' element={<Agent />} />
       <Route path='/profile' element={<Profile />} />
+      <Route path='/slides' element={<Slides />} />
       <Route path="*" element={<PageNotFound />} />
     </Routes>
   );
